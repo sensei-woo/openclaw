@@ -42,6 +42,7 @@ import {
   buildTelegramNativeQuoteCandidate,
   type TelegramNativeQuoteCandidateByMessageId,
 } from "./bot/native-quote.js";
+import { resolveTelegramRichButtons } from "./rich-buttons.js";
 import { resolveTelegramRichMessages, resolveTelegramTableMode } from "./rich-messages-config.js";
 import { cacheSticker, describeStickerImage } from "./sticker-cache.js";
 import { resolveStickerVisionSupport } from "./sticker-vision.js";
@@ -169,6 +170,7 @@ export const dispatchTelegramMessage = async (
     accountConfig: telegramCfg,
   };
   const richMessages = resolveTelegramRichMessages(richMessagesParams);
+  const richButtons = resolveTelegramRichButtons(richMessagesParams);
   const tableMode = resolveTelegramTableMode(richMessagesParams);
   const resolvedReasoningLevel = await resolveTelegramReasoningLevel({
     cfg,
@@ -261,6 +263,7 @@ export const dispatchTelegramMessage = async (
     mediaLocalRoots: getAgentScopedMediaLocalRoots(cfg, dispatchContext.route.agentId),
     resolvedReasoningLevel,
     richMessages,
+    richButtons,
     statusReactionController,
     tableMode,
   };

@@ -99,6 +99,11 @@ export type TelegramAccountConfig = CommonChannelMessagingConfig<
      */
     richMessages?: boolean;
     /**
+     * Render presentation buttons inside rich messages (Bot API 10.3 button rows), each
+     * under the block it belongs to, and grey out a row once pressed. Needs richMessages.
+     */
+    richButtons?: boolean;
+    /**
      * Opt into Bot API 10.4 message widgets in private chats (show_widget).
      * Older Telegram clients cannot render widgets. Default: false.
      */

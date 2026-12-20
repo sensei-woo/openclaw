@@ -490,6 +490,8 @@ type DeliverRepliesParams = {
   chunkMode?: ChunkMode;
   /** Opt into Telegram Bot API 10.3 rich text delivery. */
   richMessages?: boolean;
+  /** Render presentation controls as rows inside rich messages (needs richMessages). */
+  richButtons?: boolean;
   /** Callback invoked before sending a voice message to switch typing indicator. */
   onVoiceRecording?: () => Promise<void> | void;
   /** Controls whether link previews are shown. Default: true (previews enabled). */
@@ -592,6 +594,7 @@ async function deliverReplyPlan(
       allowWebAppButtons: resolveTelegramTargetChatType(params.chatId) === "direct",
       richTables: richMessages,
       htmlText: params.textMode === "html",
+      richButtons: richMessages && params.richButtons === true,
     });
     const mediaList = reply.mediaUrls?.length
       ? reply.mediaUrls

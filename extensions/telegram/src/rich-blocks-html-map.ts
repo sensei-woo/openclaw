@@ -15,6 +15,7 @@ import {
   parseHtmlAttrs,
   type HtmlNode,
 } from "./rich-blocks-html.js";
+import { parseTelegramButtonRowIsland, TELEGRAM_BUTTON_ROW_TAG } from "./rich-button-rows.js";
 import { renderTelegramMonospaceGrid } from "./text-width.js";
 // Block-level islands the agent contract documents. A supported open tag with a
 // matching close (or a void tag) becomes a typed block; anything else stays text.
@@ -23,6 +24,8 @@ const BLOCK_ISLAND_TAGS = new Set([
   // Only an empty <a name> becomes an anchor block; hrefs fall through to the
   // inline path because elementToBlock returns undefined for them.
   "a",
+  // Button rows from presentation blocks (richButtons); only signed rows become buttons.
+  TELEGRAM_BUTTON_ROW_TAG,
 ]);
 
 const MEDIA_SRC_RE = /^https:\/\//i;
@@ -469,6 +472,15 @@ function elementToBlock(
     }
     case "tg-map":
       return mapToBlock(node);
+    case TELEGRAM_BUTTON_ROW_TAG: {
+      // An unsigned or tampered row (authored text, a replay after a restart) keeps its labels only.
+      const row = parseTelegramButtonRowIsland(parseHtmlAttrs(node.raw));
+      if (row) {
+        return row;
+      }
+      const labels = nodeText(node.children).trim();
+      return labels ? { type: "paragraph", text: labels } : undefined;
+    }
     case "tg-collage":
     case "tg-slideshow":
       return collageToBlock(node);

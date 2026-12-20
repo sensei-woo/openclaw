@@ -54,6 +54,8 @@ export type TelegramSendOpts = {
   quoteEntities?: unknown[];
   /** Bot API message_effect_id for the first sent message; private chats only. */
   messageEffectId?: string;
+  /** Ephemeral send: only this group member sees the message (groups, bot is admin). */
+  ephemeralReceiverUserId?: number;
   /** Forum topic thread ID (for forum supergroups) */
   messageThreadId?: number;
   /** Channel Direct Messages topic ID. */

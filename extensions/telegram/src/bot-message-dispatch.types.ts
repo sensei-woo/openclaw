@@ -95,6 +95,8 @@ export type TelegramDispatchTurnConfig = DispatchTelegramMessageParams & {
   resolvedReasoningLevel: TelegramReasoningLevel;
   /** Resolved once per turn by the rich-messages owner; never re-read from telegramCfg. */
   richMessages: boolean;
+  /** Presentation controls render as rows inside the rich message (richButtons). */
+  richButtons: boolean;
   statusReactionController: TelegramMessageContext["statusReactionController"];
   tableMode: Parameters<typeof deliverReplies>[0]["tableMode"];
 };
