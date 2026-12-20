@@ -57,6 +57,11 @@ export async function recordOutboundMessageForPromptContext(params: {
   /** Pre-resolved account owner from the active Telegram runtime. */
   ownerAgentId?: string;
 }): Promise<boolean> {
+  // An ephemeral message (message_id 0, Bot API ephemeral_message_parameters) is seen by
+  // one member only: it never joins the chat's shared history or other members' prompts.
+  if (params.messageId === 0) {
+    return false;
+  }
   try {
     const providerObservedThread = resolveTelegramProviderObservedThreadSpec({
       message: params.message,
