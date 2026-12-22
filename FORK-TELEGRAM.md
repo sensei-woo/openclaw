@@ -55,6 +55,31 @@ within 15 s or as an admin, which needs a reply-path change), and a "show me pri
 that answers a tap with an ephemeral reply via `callback_query_id` (possible within 15 s of the
 tap, without admin rights).
 
+## Continue on a stopped run (`sensei/abort-continue`, owner ask 2026-12-21)
+
+"⚙️ Agent was aborted." gets a **▶️ Continue** button on Discord and Telegram. Pressing it resumes
+the stopped run in the same session, with its transcript. Code: `src/auto-reply/reply/abort-continue.ts`
+(tests beside it), hooked into the two Stop reply paths (`dispatch-from-config.prepare-operation.ts`
+fast abort, `commands-session-abort.ts`) and, for the press, into `prepareDispatchOperation` right
+after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continue-press.ts` here and
+`src/monitor/abort-continue-precheck.ts` in the Discord plugin fork, through
+`Symbol.for("openclaw.abortContinue")`.
+
+- **Who:** the person whose message started the run (latest person-sent non-command turn in that
+  session, remembered in memory at dispatch), or anyone in `commands.ownerAllowFrom`. Others get a
+  private refusal (Discord ephemeral, Telegram ephemeral in groups) and the button stays live.
+- **As whom:** the press turn's sender fields, role ids and `CommandAuthorized` are replaced by the
+  requester's snapshot, so the resumed turn has exactly the requester's access; the prompt names
+  the owner who pressed.
+- **Once:** claim in core plugin state (`core:abort-continue`/`claims`), then the channel greys the
+  button (Discord agent-control tap, Telegram richButtons ✓).
+- **Moved on:** refused with a note unless the session still has the same id, the same last-run
+  `startedAt` and `abortedLastRun: true`.
+- **Restart:** tickets (`core:abort-continue`/`tickets`, 7 days) carry the requester snapshot.
+- **Outside actions:** the resumed turn lists the stopped run's tool calls from the transcript
+  (completed / error / no result) with rules not to redo completed ones and to check state first.
+- No config key: nothing to unset before a rollback.
+
 ## Build
 
 In a worktree of this branch with the monorepo's dependencies installed (`pnpm install

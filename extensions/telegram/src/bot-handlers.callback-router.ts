@@ -54,6 +54,7 @@ import {
   withResolvedTelegramForumFlag,
 } from "./bot/helpers.js";
 import type { TelegramGetChat } from "./bot/types.js";
+import { precheckTelegramAbortContinuePress } from "./abort-continue-press.js";
 import { consumeTelegramButtonPress } from "./callback-press.js";
 import {
   getTelegramCallbackQueryAnswerPromise,
@@ -638,6 +639,23 @@ export function createTelegramCallbackRouter({
         return;
       }
 
+      // Fork: a Continue press on a stopped run is checked for who pressed before it is claimed,
+      // so a refusal is private and the button stays live for the requester or the owner.
+      const continuePrecheck = await precheckTelegramAbortContinuePress({
+        api: bot.api,
+        cfg: runtimeCfg,
+        data,
+        senderId,
+        chatId,
+        isGroup,
+        messageThreadId: isForum
+          ? (callbackMessage as { message_thread_id?: number }).message_thread_id
+          : undefined,
+        callbackQueryId: callback.id,
+      });
+      if (continuePrecheck === "stop") {
+        return;
+      }
       // richButtons: a press is claimed once (persisted) and greys out its row or keyboard;
       // a repeat press, however fast or however long after a restart, starts no turn.
       const press = await consumeTelegramButtonPress({

@@ -42,6 +42,11 @@ import {
   mirrorDeliveredReplyToTranscript,
   sendReplyWithTranscriptMirror,
 } from "./dispatch-from-config.transcript.js";
+import {
+  createAbortContinuePresentation,
+  matchAbortContinuePress,
+  rememberAbortContinueRequester,
+} from "./abort-continue.js";
 import { restoreArchivedDispatchSession } from "./dispatch-session-archive.js";
 import { DispatchSessionRefreshRequiredError } from "./dispatch-session-refresh-error.js";
 import { readReplySourceInput } from "./reply-source-binding.js";
@@ -133,7 +138,7 @@ export async function prepareDispatchOperation(state: PrepareDispatchOperationCo
   const finishFastCommand = async (fast: {
     payload?: ReplyPayload;
     reason: "fast_abort" | "before_dispatch_handled";
-    logKind: "fast_abort" | "fast_approve" | "channel_link";
+    logKind: "fast_abort" | "fast_approve" | "channel_link" | "abort_continue";
   }) => {
     if (pluginOwnedBinding) {
       await getSessionBindingService().touchAsync(
@@ -247,9 +252,18 @@ export async function prepareDispatchOperation(state: PrepareDispatchOperationCo
     if (fastAbort.aborted || (fastAbort.stoppedSubagents ?? 0) > 0) {
       state.markInboundDedupeReplayUnsafe();
     }
+    // Fork: a Stop that aborted a run offers to continue it (abort-continue.ts).
+    const presentation = fastAbort.aborted
+      ? await createAbortContinuePresentation({
+          cfg,
+          ctx,
+          targetSessionKey: normalizeOptionalString(ctx.CommandTargetSessionKey) ?? sessionKey,
+        })
+      : undefined;
     return await finishFastCommand({
       payload: {
         text: formatAbortReplyTextResolver(fastAbort),
+        ...(presentation ? { presentation } : {}),
       },
       reason: "fast_abort",
       logKind: "fast_abort",
@@ -263,6 +277,27 @@ export async function prepareDispatchOperation(state: PrepareDispatchOperationCo
     });
   }
   stopReplySettled.resolve(undefined);
+  // Fork: a Continue press on a stopped run. Refusals, repeats and stale presses end here; an
+  // accepted press rewrites ctx into the requester's resume turn and dispatch goes on.
+  const continueTicketId = matchAbortContinuePress(ctx.commandText);
+  if (continueTicketId) {
+    const { handleAbortContinuePress } = await import("./abort-continue.js");
+    const outcome = await handleAbortContinuePress({
+      cfg,
+      ctx,
+      ticketId: continueTicketId,
+      sessionKey,
+    });
+    if (outcome.kind !== "continue") {
+      logVerbose(`dispatch-from-config: abort-continue press ${outcome.reason}`);
+      return await finishFastCommand({
+        ...(outcome.kind === "reply" ? { payload: { text: outcome.text } } : {}),
+        reason: "before_dispatch_handled",
+        logKind: "abort_continue",
+      });
+    }
+  }
+  rememberAbortContinueRequester(sessionKey, ctx);
   if (/^\s*\/approve(?:@[^\s]+)?(?:\s|$)/i.test(ctx.commandText)) {
     const fastApprove = await (
       await loadFastApproveRuntime()
