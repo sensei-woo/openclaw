@@ -86,7 +86,6 @@ function noticeText(params: {
   mode: "always" | "mention";
   switcher: string;
   backlog: number;
-  since?: number;
 }): string {
   if (params.mode === "mention") {
     return `🔕 I now answer here only when tagged. Tag me to get an answer. (switched by ${params.switcher})`;
@@ -94,11 +93,10 @@ function noticeText(params: {
   const lines = [`🔔 I now answer every message here, no tag needed. (switched by ${params.switcher})`];
   if (params.backlog > 0) {
     const n = params.backlog;
-    const since = params.since
-      ? ` since ${new Date(params.since).toISOString().slice(11, 16)} UTC`
-      : "";
+    // No clock time: Telegram has no per-reader time format, and a UTC time reads wrong to most
+    // members (owner: never UTC). Discord's <t:…> renders in each reader's zone.
     lines.push(
-      `Answer the ${n} message${n === 1 ? "" : "s"}${since} that I skipped because I wasn't tagged?`,
+      `Answer the ${n} message${n === 1 ? "" : "s"} I skipped because I wasn't tagged?`,
     );
   }
   return lines.join("\n");
@@ -147,7 +145,7 @@ export async function beginTelegramActivationWatch(params: {
         const backlog =
           after === "always" ? selectTelegramActivationBacklog(history, settings) : [];
         const messageId = await post(
-          noticeText({ mode: after, switcher, backlog: backlog.length, since: backlog[0]?.timestamp }),
+          noticeText({ mode: after, switcher, backlog: backlog.length }),
           backlog.length > 0,
         );
         if (messageId && backlog.length > 0) {
