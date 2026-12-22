@@ -1,0 +1,85 @@
+name: Desktop web sign-in test
+
+# Runs the built apps on Windows against a throwaway local Gateway behind a
+# stand-in sign-in proxy. It never contacts a real Gateway.
+on:
+  push:
+    branches: [desktop/web-sign-in]
+    paths:
+      - "apps/linux/tests/web-sign-in/**"
+      - ".github/workflows/desktop-web-sign-in-e2e.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    name: ${{ matrix.suite }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        suite: [web-sign-in, stock-primary]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: apps/linux/tests/web-sign-in
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Fetch apps and mock Gateway
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/mock/pkg" "$RUNNER_TEMP/app"
+          (cd "$RUNNER_TEMP/mock/pkg" && echo '{"private":true}' > package.json && npm install openclaw@2026.12.12 --no-audit --no-fund > ../npm.log 2>&1) & npm=$!
+          for variant in stock patched; do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=desktop-$variant&per_page=1" --jq '.artifacts[0].workflow_run.id')
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n "desktop-$variant" -D "$RUNNER_TEMP/app/$variant"
+            echo "$variant from run $id"; cat "$RUNNER_TEMP/app/$variant/SHA256SUMS"
+          done
+          wait $npm || { tail -30 "$RUNNER_TEMP/mock/npm.log"; exit 1; }
+      - name: Hosts and certificate
+        shell: pwsh
+        run: |
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 gateway.openclaw-mock.test`n127.0.0.1 login.openclaw-mock.test`n127.0.0.1 site.openclaw-mock.test"
+          $names = 'gateway','login','site' | ForEach-Object { "DNS:$_.openclaw-mock.test" }
+          Set-Location "$env:RUNNER_TEMP\mock"
+          $env:MSYS_NO_PATHCONV = '1'
+          & "C:\Program Files\Git\usr\bin\openssl.exe" req -x509 -newkey rsa:2048 -nodes -days 2 -keyout key.pem -out cert.pem -subj "/CN=openclaw-mock.test" -addext "subjectAltName=$($names -join ',')" 2>$null
+          Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+      - name: Install app and run
+        shell: pwsh
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}\mock\cert.pem
+        run: |
+          $mock = "$env:RUNNER_TEMP\mock"; $proof = "$env:RUNNER_TEMP\proof"; $tests = "$PWD\apps\linux\tests\web-sign-in"
+          New-Item -ItemType Directory -Force $proof, "$mock\work" | Out-Null
+          Start-Process node -ArgumentList "`"$tests\mock.mjs`"","`"$mock\work`"","`"$mock\pkg`"","`"$mock\cert.pem`"","`"$mock\key.pem`"" -RedirectStandardOutput "$mock\work\out.log" -RedirectStandardError "$mock\work\err.log" -WindowStyle Hidden
+          foreach ($i in 1..180) { Start-Sleep 1; if (Select-String -Quiet 'post-ready.startup-maintenance|remote model catalog' "$mock\work\gateway.log" -ErrorAction SilentlyContinue) { "mock ready after $i s"; break } }
+          Get-Content "$mock\work\out.log","$mock\work\err.log"
+          if ('${{ matrix.suite }}' -eq 'web-sign-in') {
+            $installer = (Get-ChildItem "$env:RUNNER_TEMP\app\patched\*-setup.exe").FullName
+            "Signature: $((Get-AuthenticodeSignature $installer).Status); size $((Get-Item $installer).Length)"
+            Start-Process $installer -ArgumentList '/S' -Wait
+            $exe = "$env:LOCALAPPDATA\OpenClaw\openclaw-desktop.exe"
+            Get-ChildItem "$env:LOCALAPPDATA\OpenClaw" -Recurse -File | Select-Object -First 20 FullName, Length | Format-Table -AutoSize
+            node "$tests\e2e.mjs" patched $exe $proof
+            node "$tests\e2e.mjs" stock "$env:RUNNER_TEMP\app\stock\openclaw-desktop.exe" $proof
+          } else {
+            node "$tests\e2e.mjs" stock-primary "$env:RUNNER_TEMP\app\stock\openclaw-desktop.exe" $proof
+          }
+          Copy-Item "$mock\work\*.log" $proof
+          Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object DisplayName -match openclaw | Format-Table DisplayName, Action
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: proof-${{ matrix.suite }}-${{ matrix.os }}
+          retention-days: 14
+          path: ${{ runner.temp }}/proof

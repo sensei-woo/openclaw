@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -22,8 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variant: stock
-            ref: v2026.12.12
+          # For comparison, add { variant: stock, ref: v2026.12.12 }: the release
+          # never changes, so its artifact from an earlier run is reused.
           - variant: patched
             ref: ""
     steps:
@@ -71,3 +72,6 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: apps/linux/src-tauri/target/release/bundle/nsis/*
+  test:
+    needs: build
+    uses: ./.github/workflows/desktop-web-sign-in-e2e.yml

@@ -11,7 +11,7 @@ import net from "node:net";
 import path from "node:path";
 
 const [work, pkg, cert, key] = process.argv.slice(2);
-const PORT = 8443, GATEWAY_PORT = 28789;
+const PORT = 8443, GATEWAY_PORT = 28789, MODEL_PORT = 28790;
 export const HOSTS = { gateway: "gateway.openclaw-mock.test", login: "login.openclaw-mock.test", site: "site.openclaw-mock.test" };
 const USER = "guest@openclaw-mock.test", PASSWORD = "synthetic-password";
 const origin = (name) => `https://${HOSTS[name]}:${PORT}`;
@@ -25,6 +25,11 @@ const state = path.join(work, "gateway-state");
 fs.mkdirSync(state, { recursive: true });
 const config = path.join(state, "openclaw.json");
 fs.writeFileSync(config, JSON.stringify({
+  models: { providers: { mock: {
+    baseUrl: `http://127.0.0.1:${MODEL_PORT}/v1`, apiKey: "synthetic", api: "openai-completions",
+    models: [{ id: "echo", name: "Echo", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }],
+  } } },
+  agents: { defaults: { model: { primary: "mock/echo" }, skipBootstrap: true } },
   gateway: {
     mode: "local", port: GATEWAY_PORT, bind: "loopback",
     publicOrigin: origin("gateway"), trustedProxies: ["127.0.0.1", "::1"],
@@ -40,7 +45,7 @@ fs.writeFileSync(config, JSON.stringify({
     },
     roles: {
       default: "guest",
-      definitions: { guest: { sessions: { others: "none" }, agents: ["main"], scopes: ["operator.sessions.read", "operator.sessions.write"], sandbox: "required" } },
+      definitions: { guest: { sessions: { others: "none" }, agents: ["main"], scopes: ["operator.sessions.read", "operator.sessions.write"] } },
     },
   },
 }, null, 2));
@@ -51,6 +56,18 @@ const entry = path.join(pkg, "node_modules/openclaw/openclaw.mjs");
 const out = fs.openSync(path.join(work, "gateway.log"), "a");
 const gateway = spawn(process.execPath, [entry, "gateway", "run", "--allow-unconfigured"], { env, cwd: state, stdio: ["ignore", out, out] });
 gateway.on("exit", (code) => log("gateway exited", code));
+
+// A model that always answers with a link, so a chat can open a browser tab.
+http.createServer((req, res) => {
+  req.resume().on("end", () => {
+    if (!req.url.endsWith("/chat/completions")) { res.writeHead(200, { "content-type": "application/json" }); return res.end('{"object":"list","data":[{"id":"echo","object":"model"}]}'); }
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const chunk = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: "mock", object: "chat.completion.chunk", created: 1, model: "echo", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+    chunk({ role: "assistant", content: `Here is the page you asked for: [Mock website](${origin("site")}/hello)` });
+    chunk({}, "stop");
+    res.end("data: [DONE]\n\n");
+  });
+}).listen(MODEL_PORT, "127.0.0.1");
 
 const sessions = new Set(), grants = new Set();
 const cookie = (req) => /(?:^|;\s*)MockAccess=([a-f0-9]+)/.exec(req.headers.cookie ?? "")?.[1];
@@ -110,6 +127,6 @@ server.on("upgrade", (req, socket, head) => {
   upstream.on("error", () => socket.destroy());
   socket.on("close", () => upstream.destroy());
 });
-server.listen(PORT, "127.0.0.1", () => log("proxy ready", origin("gateway")));
+server.listen(PORT, process.env.MOCK_LISTEN ?? "127.0.0.1", () => log("proxy ready", origin("gateway")));
 const stop = () => { gateway.kill(); server.close(); process.exit(0); };
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
