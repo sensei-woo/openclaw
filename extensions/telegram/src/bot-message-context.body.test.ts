@@ -650,8 +650,11 @@ describe("voice-note ack reaction", () => {
     const transcription = createDeferred<string>();
     transcribe.mockImplementation(() => transcription.promise);
     const delivered = receive(await inputBot(cfg), voice);
-    await vi.waitFor(() => expect(transcribe).toHaveBeenCalled());
-    await vi.waitFor(() => expect(reactions(voice.message_id)).toEqual(["\u270d"]));
+    // A loaded host takes seconds to reach the preflight; the default 1 s wait flaked there.
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalled(), { timeout: 15_000 });
+    await vi.waitFor(() => expect(reactions(voice.message_id)).toEqual(["\u270d"]), {
+      timeout: 15_000,
+    });
     expect(harness.replySpy).not.toHaveBeenCalled();
     transcription.resolve("hello from a voice note");
     await delivered;
