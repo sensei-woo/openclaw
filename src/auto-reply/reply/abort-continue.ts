@@ -12,7 +12,7 @@
 // - Once: a ticket is claimed atomically (persisted), so a second press, a double tap or a press
 //   replayed after a restart starts nothing.
 // - Only while the stopped run is still the session's latest: the session must have the same id,
-//   the same last-run start and still be marked aborted. A newer run means the agent moved on, and
+//   no run started after the Stop, and still be marked aborted. A newer run means the agent moved on, and
 //   the press is refused with a short note (the button cannot be pulled back from every channel).
 // - Survives a restart: tickets live in core plugin state (7 days); the requester snapshot is in
 //   the ticket.
@@ -74,7 +74,7 @@ export type AbortContinueTicket = {
   agentId: string;
   storePath: string;
   sessionId: string;
-  /** Start of the stopped run: a later start means the session moved on. */
+  /** The session's last-run start when the Stop landed; only narrows the transcript read. */
   runStartedAt?: number;
   requester: AbortContinueRequester;
   stoppedBy?: { senderId?: string; label?: string };
@@ -419,10 +419,12 @@ export async function handleAbortContinuePress(params: {
     return { kind: "reply", reason: "other-chat", text: ABORT_CONTINUE_TEXT.otherChat };
   }
   const session = await readSession(ticket);
+  // A run that started after the Stop means the agent moved on. The stopped run's own start is no
+  // identity: its end event rewrites the entry's startedAt (seen live 2026-12-22).
   if (
     !session ||
     session.sessionId !== ticket.sessionId ||
-    session.startedAt !== ticket.runStartedAt ||
+    (typeof session.startedAt === "number" && session.startedAt > ticket.createdAt) ||
     session.abortedLastRun !== true
   ) {
     return { kind: "reply", reason: "moved-on", text: ABORT_CONTINUE_TEXT.movedOn };

@@ -182,12 +182,18 @@ describe("abort-continue press", () => {
 
   it("refuses once a newer run started or the session was replaced", async () => {
     const id = await stopRun();
-    session = { sessionId: "s1", startedAt: 2_000, abortedLastRun: false };
+    // The stopped run's own end event may rewrite startedAt: not a newer run.
+    session = { sessionId: "s1", startedAt: 1_500, abortedLastRun: true };
+    expect((await press(REQUESTER, id).result).kind).toBe("continue");
+    claims.rows.clear();
+    seams();
+    const later = Date.now() + 1_000;
+    session = { sessionId: "s1", startedAt: later, abortedLastRun: false };
     expect(await press(REQUESTER, id).result).toMatchObject({
       kind: "reply",
       text: ABORT_CONTINUE_TEXT.movedOn,
     });
-    session = { sessionId: "s1", startedAt: 2_000, abortedLastRun: true };
+    session = { sessionId: "s1", startedAt: later, abortedLastRun: true };
     expect((await press(OWNER, id).result).kind).toBe("reply");
     session = { sessionId: "s2", startedAt: 1_000, abortedLastRun: true };
     seams(); // past the per-person press limit
