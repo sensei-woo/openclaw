@@ -10,7 +10,7 @@ const GATEWAY = "https://gateway.openclaw-mock.test:8443", LOGIN = "https://logi
 fs.mkdirSync(out, { recursive: true });
 const results = [];
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const note = (name, ok, detail = "") => { results.push({ name, ok, detail }); console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`); fs.writeFileSync(path.join(out, "results.json"), JSON.stringify(results, null, 2)); };
+const note = (name, ok, detail = "") => { results.push({ name, ok, detail }); console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`); fs.writeFileSync(path.join(out, `${variant}-results.json`), JSON.stringify(results, null, 2)); };
 const powershell = (command) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", timeout: 60000 }).trim();
 const roots = [path.join(process.env.LOCALAPPDATA, "ai.openclaw.linux")];
 
@@ -123,9 +123,20 @@ if (variant === "patched") {
     await stop(); start();
     await step(`restart ${round}: still signed in, no sign-in page`, async () => { await connected(60); await delay(1000); screenshot(`restart-${round}`); });
   }
-  const seen = powershell("Get-ChildItem \"$env:USERPROFILE\\.openclaw\" -Force -Name -ErrorAction SilentlyContinue") || "(none)";
-  const names = powershell("(Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'openclaw|bun|node' } | ForEach-Object { $_.Name + ' ' + $_.CommandLine }) -join \"`n\"");
-  note("no local Gateway or node on the PC", !/bun\.exe|node (run|host)/.test(names) && !/bin|tools/.test(seen), `~/.openclaw: ${seen}`);
+  await step("no local Gateway, node or runtime on the PC", async () => {
+    const home = path.join(os.homedir(), ".openclaw");
+    const files = fs.existsSync(home) ? fs.readdirSync(home) : [];
+    const runtime = fs.existsSync(path.join(roots[0], "browser-runtime")) ? fs.readdirSync(path.join(roots[0], "browser-runtime")) : [];
+    const app = JSON.parse(powershell("ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name)"));
+    const ids = new Set(app.filter((entry) => entry.Name === "openclaw-desktop.exe").map((entry) => entry.ProcessId));
+    if (!ids.size) throw new Error("the app is not running");
+    for (let grew = true; grew;) { grew = false; for (const entry of app) if (ids.has(entry.ParentProcessId) && !ids.has(entry.ProcessId)) { ids.add(entry.ProcessId); grew = true; } }
+    const children = [...new Set(app.filter((entry) => ids.has(entry.ProcessId)).map((entry) => entry.Name))];
+    const services = powershell("@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'openclaw' }).Count + @(Get-Service | Where-Object { $_.Name -match 'openclaw' }).Count; exit 0");
+    const summary = `~/.openclaw: ${files.join() || "absent or empty"}; browser-runtime: ${runtime.join() || "absent or empty"}; app processes: ${children.join()}; services and tasks: ${services}`;
+    if (files.length || runtime.length || services !== "0" || children.some((name) => !["openclaw-desktop.exe", "msedgewebview2.exe"].includes(name))) throw new Error(summary);
+    return summary;
+  });
 } else if (variant === "stock-primary") {
   await step("remote form accepts the address with no token", async () => {
     const page = await until("setup page", async () => (await targets()).find((target) => local.test(target.url)), 40);
@@ -148,3 +159,4 @@ if (variant === "patched") {
   await step("restart: signed out again", async () => { await pageAt(LOGIN, 60); screenshot("restart"); });
 }
 await stop();
+if (variant !== "stock-primary" && results.some((result) => !result.ok)) process.exitCode = 1;

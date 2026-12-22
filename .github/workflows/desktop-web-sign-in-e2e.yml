@@ -75,13 +75,14 @@ jobs:
             Start-Process $installer -ArgumentList '/S' -Wait
             $exe = "$env:LOCALAPPDATA\OpenClaw\openclaw-desktop.exe"
             Get-ChildItem "$env:LOCALAPPDATA\OpenClaw" -Recurse -File | Select-Object -First 20 FullName, Length | Format-Table -AutoSize
-            node "$tests\e2e.mjs" patched $exe $proof
-            node "$tests\e2e.mjs" stock "$env:RUNNER_TEMP\app\stock\openclaw-desktop.exe" $proof
+            node "$tests\e2e.mjs" patched $exe $proof; $failed = $LASTEXITCODE
+            node "$tests\e2e.mjs" stock "$env:RUNNER_TEMP\app\stock\openclaw-desktop.exe" $proof; $failed += $LASTEXITCODE
           } else {
             node "$tests\e2e.mjs" stock-primary "$env:RUNNER_TEMP\app\stock\openclaw-desktop.exe" $proof
           }
           Copy-Item "$mock\work\*.log" $proof
           Get-NetFirewallRule -Direction Inbound -ErrorAction SilentlyContinue | Where-Object DisplayName -match openclaw | Format-Table DisplayName, Action
+          if ($failed) { exit 1 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
