@@ -59,6 +59,11 @@ jobs:
         env:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}\mock\cert.pem
         run: |
+          foreach ($hive in 'HKLM','HKCU') {
+            $policy = "${hive}:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+            New-Item -Force $policy | Out-Null
+            Set-ItemProperty $policy 'openclaw-desktop.exe' '--remote-debugging-port=0'
+          }
           $mock = "$env:RUNNER_TEMP\mock"; $proof = "$env:RUNNER_TEMP\proof"; $tests = "$PWD\apps\linux\tests\web-sign-in"
           New-Item -ItemType Directory -Force $proof, "$mock\work" | Out-Null
           Start-Process node -ArgumentList "`"$tests\mock.mjs`"","`"$mock\work`"","`"$mock\pkg`"","`"$mock\cert.pem`"","`"$mock\key.pem`"" -RedirectStandardOutput "$mock\work\out.log" -RedirectStandardError "$mock\work\err.log" -WindowStyle Hidden

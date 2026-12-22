@@ -20,13 +20,22 @@ function portFiles(dir, depth = 0) {
   return entries.flatMap((entry) => entry.name === "DevToolsActivePort" ? [path.join(dir, entry.name)]
     : entry.isDirectory() && !["Default", "Cache", "component_crx_cache"].includes(entry.name) ? portFiles(path.join(dir, entry.name), depth + 1) : []);
 }
+// Some WebView2 versions write no port file, so also ask Windows which ports its processes hold.
+function webviewPorts() {
+  try {
+    const run = (file, args) => execFileSync(file, args, { encoding: "utf8", timeout: 10000 });
+    const pids = new Set([...run("tasklist.exe", ["/FI", "IMAGENAME eq msedgewebview2.exe", "/FO", "CSV", "/NH"]).matchAll(/^"[^"]+","(\d+)"/gm)].map((match) => match[1]));
+    return [...run("netstat.exe", ["-ano", "-p", "TCP"]).matchAll(/127\.0\.0\.1:(\d+)\s+\S+\s+LISTENING\s+(\d+)/g)].filter((match) => pids.has(match[2])).map((match) => match[1]);
+  } catch { return []; }
+}
 async function targets() {
   const found = [];
-  for (const file of roots.flatMap((root) => portFiles(root))) {
+  const ports = new Map(webviewPorts().map((port) => [port, "unknown"]));
+  for (const file of roots.flatMap((root) => portFiles(root))) ports.set(fs.readFileSync(file, "utf8").split("\n")[0].trim(), file);
+  for (const [port, file] of ports) {
     try {
-      const port = fs.readFileSync(file, "utf8").split("\n")[0].trim();
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) })).json();
-      found.push(...list.filter((target) => target.type === "page").map((target) => ({ ...target, store: path.relative(process.env.LOCALAPPDATA, path.dirname(file)) })));
+      found.push(...list.filter((target) => target.type === "page").map((target) => ({ ...target, store: file === "unknown" ? file : path.relative(process.env.LOCALAPPDATA, path.dirname(file)) })));
     } catch { /* a closed browser process leaves its port file behind */ }
   }
   return found;
@@ -80,6 +89,8 @@ async function step(name, run) { try { note(name, true, await run() ?? ""); retu
 
 console.log(`Windows ${os.release()} ${os.arch()}, app ${powershell(`(Get-Item '${exe}').VersionInfo.ProductVersion`)}`);
 start();
+await delay(6000);
+console.log("WEBVIEW", powershell("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -match 'user-data-dir' -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.ExecutablePath + ' ' + $_.CommandLine } | Out-String -Width 4000").slice(0, 2500), "PORTS", webviewPorts().join());
 const local = /^https?:\/\/tauri\.localhost/;
 if (variant === "patched") {
   await step("first run opens setup, not a local install", async () => {
