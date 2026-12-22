@@ -669,7 +669,12 @@ export function buildAbortContinuePrompt(params: {
       "The tool calls of the stopped run could not be read back. Treat every step you may have taken as possibly done: check the current state before anything with an outside effect.",
     );
   } else if (listed.length === 0) {
-    lines.push("", "The stopped run made no tool calls.");
+    // Not "made no tool calls": a Claude CLI session keeps its tool calls in its own session file,
+    // not in OpenClaw's transcript (seen live 2026-12-22), and the resumed CLI session has them.
+    lines.push(
+      "",
+      "OpenClaw's transcript shows no tool calls for the stopped run, but some runtimes keep them only in their own session. Use your own record of what you already did, and check the current state before anything with an outside effect.",
+    );
   } else {
     if (calls.length > listed.length) {
       lines.push("", `(Only the last ${listed.length} of ${calls.length} tool calls are listed.)`);

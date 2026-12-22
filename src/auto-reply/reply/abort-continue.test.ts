@@ -313,6 +313,16 @@ describe("what the resumed turn is told", () => {
     expect(calls).toEqual([{ id: "x", name: "Bash", args: '{"command":"git push"}', status: "unknown" }]);
   });
 
+  it("never claims there were no tool calls when none were recorded", () => {
+    const prompt = buildAbortContinuePrompt({
+      ticket: { requester: { label: "Ada" } as never },
+      calls: [],
+      transcriptRead: true,
+    });
+    expect(prompt).not.toContain("made no tool calls");
+    expect(prompt).toContain("Use your own record of what you already did");
+  });
+
   it("says so when the transcript could not be read", () => {
     const prompt = buildAbortContinuePrompt({
       ticket: { requester: { label: "Ada" } as never },
