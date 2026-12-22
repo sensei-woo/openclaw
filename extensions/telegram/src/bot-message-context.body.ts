@@ -101,6 +101,7 @@ export async function resolveTelegramInboundBody(params: {
   requireMentionInBotThreads?: boolean;
   options?: TelegramMessageContextOptions;
   logger: TelegramLogger;
+  onAudioPreflightStart?: () => void;
 }) {
   const {
     cfg,
@@ -250,6 +251,11 @@ export async function resolveTelegramInboundBody(params: {
         senderAllowedForAudioPreflight));
 
   if (needsPreflightTranscription) {
+    try {
+      params.onAudioPreflightStart?.();
+    } catch (err) {
+      logVerbose(`telegram: audio preflight start cue failed: ${String(err)}`);
+    }
     try {
       const { transcribeFirstAudio } = await loadMediaUnderstandingRuntime();
       const tempCtx: MsgContext = {
