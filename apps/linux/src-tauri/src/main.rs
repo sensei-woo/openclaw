@@ -1,3 +1,6 @@
+// Without this, Windows opens a console window behind the app; closing it kills the app.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod bundled_runtime;
 mod chrome_setup;
 mod cli;
