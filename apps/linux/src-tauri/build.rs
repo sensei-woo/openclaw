@@ -9,6 +9,7 @@ fn main() {
     if profile == "aot-test" {
         prepare_gateway_stop_budget();
     }
+    println!("cargo:rerun-if-env-changed=OPENCLAW_DESKTOP_DISABLE_UPDATES");
     link_macos_swift_runtime();
     prepare_runtime_manifest();
     // Normal Cargo builds do not require Node; this is the same literal include

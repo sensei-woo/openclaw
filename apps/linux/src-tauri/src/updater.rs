@@ -230,8 +230,15 @@ struct UpdateError {
     message: String,
 }
 
+/// Privately distributed builds must not replace themselves with the public
+/// release, which may lack what they were built for.
+const UPDATES_DISABLED: bool = match option_env!("OPENCLAW_DESKTOP_DISABLE_UPDATES") {
+    Some(value) => !value.is_empty(),
+    None => false,
+};
+
 pub fn schedule_auto_check(app: AppHandle) {
-    if crate::test_profile::enabled() {
+    if UPDATES_DISABLED || crate::test_profile::enabled() {
         return;
     }
     let state = app.state::<UpdaterState>();
@@ -316,6 +323,17 @@ fn activate(app: &AppHandle, relaunch: bool) {
 // progress/ready/errors always surface, since the user has been told an update
 // is coming.
 async fn run_check(app: AppHandle, manual: bool) {
+    if UPDATES_DISABLED {
+        if manual {
+            deliver_error(
+                &app,
+                true,
+                TerminalResultKind::CheckFailed,
+                "This build does not update itself. Ask whoever gave it to you for a newer one.",
+            );
+        }
+        return;
+    }
     if crate::test_profile::enabled() {
         if manual {
             deliver_error(

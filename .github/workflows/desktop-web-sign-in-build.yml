@@ -1,0 +1,73 @@
+name: Desktop web sign-in build
+
+# Remote-only Windows installers from this branch: one of the unmodified release
+# (for comparison) and one with the web sign-in change. Nothing is published.
+on:
+  push:
+    branches: [desktop/web-sign-in]
+    paths:
+      - "apps/linux/src-tauri/**"
+      - "apps/linux/ui/**"
+      - ".github/workflows/desktop-web-sign-in-build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.variant }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: stock
+            ref: v2026.12.12
+          - variant: patched
+            ref: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.variant == 'stock' && 'openclaw/openclaw' || github.repository }}
+          ref: ${{ matrix.ref || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/linux/src-tauri/target
+          key: web-sign-in-${{ matrix.variant }}-${{ hashFiles('apps/linux/src-tauri/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: web-sign-in-${{ matrix.variant }}-${{ hashFiles('apps/linux/src-tauri/Cargo.lock') }}-
+      - name: Test
+        if: matrix.variant == 'patched'
+        working-directory: apps/linux/src-tauri
+        run: cargo +stable test --locked --bin openclaw-desktop -- gateway_ first_run remote_ updater
+      - name: Build installer
+        working-directory: apps/linux/src-tauri
+        shell: bash
+        env:
+          OPENCLAW_DESKTOP_DISABLE_UPDATES: ${{ matrix.variant == 'patched' && '1' || '' }}
+        # The bundled local runtime (about 400 MB) is left out: this installer only
+        # joins a Gateway running elsewhere.
+        run: |
+          rm -rf target/release/bundle target/desktop-runtime
+          mkdir -p target/desktop-runtime target/installers
+          echo '{}' > target/desktop-runtime/manifest.json
+          cp ../../../scripts/install-cli.sh target/installers/install-cli.sh
+          npx --yes @tauri-apps/cli@2.11.4 build --bundles nsis --config '{"version":"2026.12.12","build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'
+          cp target/release/openclaw-desktop.exe target/release/bundle/nsis/openclaw-desktop.exe
+          sha256sum target/release/bundle/nsis/*.exe | tee target/release/bundle/nsis/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.variant }}
+          retention-days: 14
+          if-no-files-found: error
+          path: apps/linux/src-tauri/target/release/bundle/nsis/*

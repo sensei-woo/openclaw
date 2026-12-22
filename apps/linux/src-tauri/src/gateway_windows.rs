@@ -1069,7 +1069,7 @@ pub(crate) struct DocumentRegistration {
     pub lifetime: String,
     #[cfg(target_os = "windows")]
     browser_data: Option<Arc<TemporaryBrowserData>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     profile_data: Option<PathBuf>,
 }
 
@@ -1117,16 +1117,16 @@ impl DocumentRegistration {
             }
             allowed
         });
-        #[cfg(target_os = "windows")]
-        if let Some(data) = &self.browser_data {
-            return builder.data_directory(data.path.clone());
-        }
         // A saved Gateway keeps its dashboard storage, and with it the Control
         // UI's paired device identity, across switches and restarts. Native
         // macOS keeps one persistent website data store per saved profile.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Some(path) = &self.profile_data {
             return builder.incognito(false).data_directory(path.clone());
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(data) = &self.browser_data {
+            return builder.data_directory(data.path.clone());
         }
         builder
     }
@@ -1320,6 +1320,14 @@ pub(crate) fn profile_browser_root(app: &AppHandle) -> Result<PathBuf, String> {
         .app_local_data_dir()
         .map(|dir| dir.join("gateway-profiles"))
         .map_err(|_| "Could not locate saved Gateway browser storage.".to_string())
+}
+
+// %LOCALAPPDATA% already grants only this account; no extra mode is needed.
+#[cfg(target_os = "windows")]
+fn private_profile_dir(path: PathBuf) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(&path)
+        .map_err(|_| "Could not create saved Gateway browser storage.")?;
+    Ok(path)
 }
 
 #[cfg(target_os = "linux")]
@@ -1571,7 +1579,7 @@ impl GatewayWindows {
         } else {
             Some(self.profiles.get(target_id)?.revision)
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         let profile_data = match profile_revision {
             Some(_) => Some(private_profile_dir(
                 self.profiles
@@ -1580,7 +1588,7 @@ impl GatewayWindows {
             None => None,
         };
         #[cfg(target_os = "windows")]
-        let browser_data = if isolated_browser_document(label, target_id) {
+        let browser_data = if profile_data.is_none() && isolated_browser_document(label, target_id) {
             let parent = app
                 .path()
                 .app_cache_dir()
@@ -1645,7 +1653,7 @@ impl GatewayWindows {
             lifetime,
             #[cfg(target_os = "windows")]
             browser_data,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             profile_data,
         })
     }
@@ -2851,6 +2859,30 @@ pub(crate) fn restore_selected_main(app: &AppHandle) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// Opens a Gateway that signs people in on its own web page, such as one behind
+/// an identity-aware proxy. The native socket cannot pass that page, so this is a
+/// saved Gateway shown in the main window rather than the Primary connection:
+/// no Quick Chat and no desktop node, but the dashboard and browser tabs work.
+pub(crate) async fn open_web_sign_in(
+    app: AppHandle,
+    request: RemoteGatewayRequest,
+) -> Result<(), String> {
+    let profile = app
+        .state::<GatewayWindows>()
+        .profiles
+        .save("", None, request)?;
+    select_window(
+        app,
+        profile.id,
+        None,
+        WindowSelection::Current {
+            label: "main".into(),
+            remember: true,
+        },
+    )
+    .await
 }
 
 pub(crate) async fn open_discovered(app: AppHandle, url: Url, name: String) -> Result<(), String> {

@@ -757,7 +757,10 @@ impl DesktopState {
     }
 
     pub fn connect(&self, app: &AppHandle, selection: u64) -> Result<GatewaySnapshot, String> {
-        let fresh = if cfg!(any(
+        // A Windows build without a bundled runtime can only join a Gateway elsewhere.
+        let fresh = if cfg!(target_os = "windows") && bundled_runtime::flavor().is_none() {
+            Ok(false)
+        } else if cfg!(any(
             target_os = "linux",
             target_os = "windows",
             target_os = "macos"
@@ -3339,7 +3342,9 @@ enum BootstrapReply {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn connect_remote_gateway(
+    app: AppHandle,
     operations: State<'_, GatewayOperationQueue>,
     transport: String,
     url: Option<String>,
@@ -3347,17 +3352,23 @@ async fn connect_remote_gateway(
     token: Option<String>,
     password: Option<String>,
     remote_port: Option<u16>,
+    web_sign_in: Option<bool>,
 ) -> Result<GatewaySnapshot, String> {
+    let request = RemoteGatewayRequest {
+        transport,
+        url,
+        ssh_target,
+        token,
+        password,
+        remote_port,
+        tls_fingerprint: None,
+    };
+    if web_sign_in == Some(true) {
+        gateway_windows::open_web_sign_in(app, request).await?;
+        return Ok(GatewaySnapshot::remote_opening());
+    }
     operations
-        .execute(GatewayOperation::ConnectRemote(RemoteGatewayRequest {
-            transport,
-            url,
-            ssh_target,
-            token,
-            password,
-            remote_port,
-            tls_fingerprint: None,
-        }))
+        .execute(GatewayOperation::ConnectRemote(request))
         .await
 }
 
@@ -3499,10 +3510,10 @@ fn main() {
             .to_string_lossy()
             .into_owned();
         let profiles = Arc::new(gateway_profiles::GatewayProfiles::new(&namespace));
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Ok(root) = gateway_windows::profile_browser_root(app.handle()) {
             let profiles = Arc::clone(&profiles);
-            // WebKitGTK keeps a data directory in use until exit, so storage of
+            // The web engine keeps a data directory in use until exit, so storage of
             // Gateways removed in an earlier session is deleted at launch.
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(error) = profiles.prune_browser_data(&root) {

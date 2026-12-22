@@ -29,6 +29,7 @@ const elements = {
   localSubtitle: document.querySelector("#local-subtitle"),
   primaryAction: document.querySelector("#primary-action"),
   remoteAuthMethod: document.querySelector("#remote-auth-method"),
+  remoteCredential: document.querySelector("#remote-credential"),
   remoteCredentialHint: document.querySelector("#remote-credential-hint"),
   remoteCredentialToggle: document.querySelector("#toggle-remote-credential"),
   remoteConnect: document.querySelector("#remote-connect"),
@@ -362,6 +363,14 @@ function renderConnectionChoices(error = null) {
   });
   show(elements.connectionChoices, true);
   show(elements.setupProgress, true);
+  if (firstRunBuild?.platform === "windows" && !bundled) {
+    // Nothing to install here, so the only choice is a Gateway elsewhere.
+    show(elements.connectionLocal, false);
+    selectedConnection = "remote";
+    elements.description.textContent = error || "Enter the address you were given.";
+    elements.remoteAuthMethod.value = "web";
+    syncRemoteAuthentication();
+  }
   selectConnection(selectedConnection);
 }
 
@@ -395,6 +404,12 @@ function selectRemoteTransport(transport) {
   elements.remoteTransportSsh.setAttribute("aria-pressed", String(!direct));
   show(elements.remoteUrlField, direct);
   show(elements.remoteSshField, !direct);
+  // An SSH tunnel bypasses the web page that would ask for the sign-in.
+  elements.remoteAuthMethod.querySelector('[value="web"]').disabled = !direct;
+  if (!direct && elements.remoteAuthMethod.value === "web") {
+    elements.remoteAuthMethod.value = "token";
+    syncRemoteAuthentication();
+  }
   show(elements.remoteFeedback, false);
 }
 
@@ -411,6 +426,9 @@ function revealRemoteCredential(revealed) {
 
 function syncRemoteAuthentication() {
   const password = elements.remoteAuthMethod.value === "password";
+  const web = elements.remoteAuthMethod.value === "web";
+  show(elements.remoteCredential, !web);
+  show(elements.remoteCredentialHint, !web);
   elements.remoteTokenField.hidden = password;
   elements.remotePasswordField.hidden = !password;
   elements.remoteToken.disabled = password;
@@ -496,6 +514,7 @@ async function connectRemoteGateway() {
           ? elements.remotePassword.value || null
           : null,
       remotePort: isDirect ? null : remotePort,
+      webSignIn: isDirect && elements.remoteAuthMethod.value === "web",
     });
     showRemoteFeedback("Opening the remote Gateway…", false);
   } catch (error) {
