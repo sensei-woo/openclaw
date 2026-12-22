@@ -191,6 +191,14 @@ const TelegramAccountSchemaBase = z
     direct: z.record(z.string(), TelegramDirectSchema.optional()).optional(),
     richMessages: z.boolean().optional(),
     richButtons: z.boolean().optional(),
+    activationNotice: z
+      .object({
+        enabled: z.boolean().optional(),
+        maxMessages: z.number().int().min(1).max(100).optional(),
+        maxAgeHours: z.number().int().min(1).max(168).optional(),
+      })
+      .strict()
+      .optional(),
     widgets: z.boolean().optional(),
     network: z
       .object({

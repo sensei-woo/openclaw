@@ -78,6 +78,10 @@ export const telegramChannelConfigUiHints = {
     label: "Telegram Buttons Inside Messages",
     help: "Render presentation buttons inside rich messages (Bot API 10.3), each row under the text it belongs to instead of in the keyboard below, and grey out a row once pressed. Needs richMessages. Default: false.",
   },
+  activationNotice: {
+    label: "Telegram Activation Notice",
+    help: "Announce in the group when /activation changes whether the bot needs a tag, and offer owners to answer the messages skipped while it did. Default: off.",
+  },
   widgets: {
     label: "Telegram Message Widgets",
     help: "Opt into Bot API 10.4 message widgets: show_widget sends interactive widgets in private chats, and taps update them in place. Default: false because older Telegram clients cannot render widgets.",

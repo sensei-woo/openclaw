@@ -12,7 +12,7 @@ import {
   setActivePluginRegistry,
 } from "openclaw/plugin-sdk/plugin-test-runtime";
 import { upsertSessionEntry } from "openclaw/plugin-sdk/session-store-runtime";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeDirectTelegramConfig } from "./bot.config.test-support.js";
 import {
   apiCalls,
@@ -631,4 +631,77 @@ it.each<[string, boolean, string, string]>([
       expect.objectContaining({ reaction: [{ type: "emoji", emoji: requested }] }),
     );
   }
+});
+
+describe("voice-note ack reaction", () => {
+  const reactions = (messageId: number) =>
+    apiCalls.mock.calls
+      .filter(
+        ([method, payload]) =>
+          method === "setMessageReaction" &&
+          (payload as { message_id?: number }).message_id === messageId,
+      )
+      .map(([, payload]) => (payload as { reaction: { emoji: string }[] }).reaction[0]?.emoji);
+
+  it("reacts with \u270d before transcription starts, then the regular ack replaces it", async () => {
+    const cfg = audioConfig(config());
+    cfg.messages = { ackReaction: "\u{1f440}", ackReactionScope: "direct" };
+    const voice = { ...voiceMessage(false), message_id: 9101 };
+    const transcription = createDeferred<string>();
+    transcribe.mockImplementation(() => transcription.promise);
+    const delivered = receive(await inputBot(cfg), voice);
+    // A loaded host takes seconds to reach the preflight; the default 1 s wait flaked there.
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalled(), { timeout: 15_000 });
+    await vi.waitFor(() => expect(reactions(voice.message_id)).toEqual(["\u270d"]), {
+      timeout: 15_000,
+    });
+    expect(harness.replySpy).not.toHaveBeenCalled();
+    transcription.resolve("hello from a voice note");
+    await delivered;
+    await vi.waitFor(() => expect(reactions(voice.message_id)).toEqual(["\u270d", "\u{1f440}"]));
+  });
+
+  it("lets the status-reaction controller replace the voice cue", async () => {
+    const cfg = audioConfig(config());
+    cfg.messages = {
+      ackReaction: "\u{1f99e}",
+      ackReactionScope: "all",
+      statusReactions: { enabled: true },
+    };
+    const voice = { ...voiceMessage(false), message_id: 9102 };
+    transcribe.mockResolvedValue("hello");
+    await receive(await inputBot(cfg), voice);
+    await vi.waitFor(() => expect(reactions(voice.message_id).length).toBeGreaterThan(1));
+    const sent = reactions(voice.message_id);
+    expect(sent[0]).toBe("\u270d");
+    expect(sent.slice(1)).not.toContain("\u270d");
+  });
+
+  it("stays off for text, groups and a disabled ack scope", async () => {
+    const cfg = audioConfig(config());
+    cfg.messages = { ackReaction: "\u{1f440}", ackReactionScope: "all" };
+    transcribe.mockResolvedValue("hello");
+    const bot = await inputBot(cfg);
+    const text = { ...textMessage("hello", false), message_id: 9103 };
+    await receive(bot, text);
+    await vi.waitFor(() => expect(reactions(text.message_id)).toEqual(["\u{1f440}"]));
+
+    mentionConfig(["assistant"], cfg);
+    cfg.messages.ackReaction = "\u{1f440}";
+    cfg.messages.ackReactionScope = "all";
+    transcribe.mockResolvedValue("assistant please help");
+    const groupVoice = { ...voiceMessage(true), message_id: 9104 };
+    await receive(await inputBot(cfg), groupVoice);
+    expect(transcribe).toHaveBeenCalled();
+    expect(reactions(groupVoice.message_id)).not.toContain("\u270d");
+
+    const offCfg = audioConfig(config());
+    offCfg.messages = { ackReaction: "\u{1f440}", ackReactionScope: "off" };
+    transcribe.mockClear();
+    transcribe.mockResolvedValue("hello");
+    const dmVoice = { ...voiceMessage(false), message_id: 9105 };
+    await receive(await inputBot(offCfg), dmVoice);
+    expect(transcribe).toHaveBeenCalled();
+    expect(reactions(dmVoice.message_id)).toEqual([]);
+  });
 });

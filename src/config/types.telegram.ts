@@ -104,6 +104,11 @@ export type TelegramAccountConfig = CommonChannelMessagingConfig<
      */
     richButtons?: boolean;
     /**
+     * Fork: announce /activation changes in the group and, on a switch to always, offer owners
+     * to answer the messages skipped while a tag was needed. Default: off.
+     */
+    activationNotice?: { enabled?: boolean; maxMessages?: number; maxAgeHours?: number };
+    /**
      * Opt into Bot API 10.4 message widgets in private chats (show_widget).
      * Older Telegram clients cannot render widgets. Default: false.
      */

@@ -96,6 +96,8 @@ export function createTelegramDraftStream(params: {
   /** Called with Telegram's response after a new preview message becomes durable. */
   onProviderMessage?: (message: Message) => Promise<void> | void;
   warn?: (message: string) => void;
+  /** Fork: an inline keyboard carried by the preview message and its edits (the Stop button). */
+  replyMarkup?: unknown;
 }) {
   const richMessages = params.richMessages === true;
   const transportLimit = richMessages ? TELEGRAM_RICH_TEXT_LIMIT : TELEGRAM_TEXT_CHUNK_LIMIT;
@@ -269,6 +271,7 @@ export function createTelegramDraftStream(params: {
         page,
         linkPreviewParams,
         warn: params.warn,
+        replyMarkup: params.replyMarkup,
         request: (send) => previewRequest(assertPlatformSendAuthorized, send),
       });
       streamMessageSnapshot = acceptedSnapshot;
@@ -286,6 +289,7 @@ export function createTelegramDraftStream(params: {
           sendMessageParams,
           linkPreviewParams,
           warn: params.warn,
+          replyMarkup: params.replyMarkup,
           assertCurrentSend: () => {
             if (streamState.stopped) {
               throw new TelegramRequestNotStartedError("Telegram preview stopped");

@@ -98,6 +98,8 @@ export type TelegramMessageContext = {
   pluginCommandDispatch?: TelegramMessageContextOptions["pluginCommandDispatch"];
 };
 
+export const TELEGRAM_VOICE_ACK_REACTION = "\u270d" satisfies TelegramReactionEmoji;
+
 export const buildTelegramMessageContext = async ({
   nativeCommandNames,
   primaryCtx,
@@ -382,8 +384,43 @@ export const buildTelegramMessageContext = async ({
     topicConfig,
     options,
   };
+  const ackReaction = resolveAckReaction(cfg, route.agentId, {
+    channel: "telegram",
+    accountId: account.accountId,
+  });
+  let voiceAckReactionPromise: Promise<void> | null = null;
+  const voiceAckAllowed =
+    !isGroup &&
+    Boolean(msg.message_id) &&
+    Boolean(ackReaction) &&
+    shouldAckReactionGate({
+      scope: ackReactionScope,
+      inboundEventKind: "user_request",
+      isDirect: true,
+      isGroup: false,
+      isMentionableGroup: false,
+      canDetectMention: false,
+      effectiveWasMentioned: false,
+    });
+  const onAudioPreflightStart = voiceAckAllowed
+    ? () => {
+        voiceAckReactionPromise ??= withTelegramApiErrorLogging({
+          operation: "setMessageReaction",
+          fn: () =>
+            bot.api.setMessageReaction(chatId, msg.message_id, [
+              { type: "emoji", emoji: TELEGRAM_VOICE_ACK_REACTION },
+            ]),
+        }).then(
+          () => undefined,
+          (err: unknown) => {
+            logVerbose(`telegram voice ack reaction failed for chat ${chatId}: ${String(err)}`);
+          },
+        );
+      }
+    : undefined;
   const bodyResult = await resolveTelegramInboundBody({
     ...inboundContext,
+    ...(onAudioPreflightStart ? { onAudioPreflightStart } : {}),
     nativeCommandNames,
     accountId: account.accountId,
     routeAgentId: route.agentId,
@@ -458,10 +495,12 @@ export const buildTelegramMessageContext = async ({
       await import("openclaw/plugin-sdk/session-transcript-runtime");
     markDirectChannelUserMessage(ctxPayload);
   }
-  const ackReaction = resolveAckReaction(cfg, route.agentId, {
-    channel: "telegram",
-    accountId: account.accountId,
-  });
+  const afterVoiceAck = async <T>(send: () => Promise<T>): Promise<T> => {
+    if (voiceAckReactionPromise) {
+      await voiceAckReactionPromise;
+    }
+    return await send();
+  };
   const ackReactionEmoji = ackReaction ? resolveTelegramReactionEmoji(ackReaction) : undefined;
   const shouldSendAckReaction = Boolean(
     ackReaction &&
@@ -528,9 +567,11 @@ export const buildTelegramMessageContext = async ({
               if (!resolvedEmoji) {
                 return;
               }
-              await bot.api.setMessageReaction(chatId, msg.message_id, [
-                { type: "emoji", emoji: resolvedEmoji },
-              ]);
+              await afterVoiceAck(() =>
+                bot.api.setMessageReaction(chatId, msg.message_id, [
+                  { type: "emoji", emoji: resolvedEmoji },
+                ]),
+              );
             },
           },
           initialEmoji: ackReaction,
@@ -550,9 +591,11 @@ export const buildTelegramMessageContext = async ({
       ? withTelegramApiErrorLogging({
           operation: "setMessageReaction",
           fn: () =>
-            bot.api.setMessageReaction(chatId, msg.message_id, [
-              { type: "emoji", emoji: ackReactionEmoji },
-            ]),
+            afterVoiceAck(() =>
+              bot.api.setMessageReaction(chatId, msg.message_id, [
+                { type: "emoji", emoji: ackReactionEmoji },
+              ]),
+            ),
         }).then(
           () => true,
           (err: unknown) => {

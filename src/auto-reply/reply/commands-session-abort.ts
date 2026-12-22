@@ -11,6 +11,7 @@ import {
   stopSubagentsForRequester,
 } from "./abort-operation.js";
 import { completeAbortRetirements } from "./abort-retirements.js";
+import { createAbortContinueReplyParts } from "./abort-continue.js";
 import { formatAbortReplyText, resolveAbortReplyOutcome } from "./abort.js";
 import { commandReply, defineAuthorizedTextCommand } from "./command-gates.js";
 import {
@@ -139,11 +140,20 @@ async function executeChannelUserStop(params: Parameters<CommandHandler>[0]) {
       }),
   });
   return await completeAbortRetirements(async () => {
-    return commandReply(
-      formatAbortReplyText(
-        resolveAbortReplyOutcome(await stop.completed, params.ctx.CommandCancelledQueuedCount),
-      ),
+    const outcome = resolveAbortReplyOutcome(
+      await stop.completed,
+      params.ctx.CommandCancelledQueuedCount,
     );
+    const text = formatAbortReplyText(outcome);
+    // Fork: a Stop that aborted a run offers to continue it (abort-continue.ts).
+    const continueParts = outcome.aborted
+      ? await createAbortContinueReplyParts({
+          cfg: params.cfg,
+          ctx: params.ctx,
+          targetSessionKey: abortTarget.key ?? params.sessionKey,
+        })
+      : undefined;
+    return commandReply(continueParts ? { text, ...continueParts } : text);
   }, retirements);
 }
 

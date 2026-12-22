@@ -20,6 +20,7 @@ import { splitTelegramReasoningText } from "./reasoning-lane-coordinator.js";
 import { buildTelegramRichMarkdownPlan, TELEGRAM_RICH_TEXT_LIMIT } from "./rich-message.js";
 import { reportTelegramProviderDelivery } from "./send-outbound.js";
 import { recordSentMessage } from "./sent-message-cache.js";
+import { buildTelegramStopButtonMarkup } from "./stop-button.js";
 import { TELEGRAM_TEXT_CHUNK_LIMIT } from "./text-chunk-limit.js";
 
 const draftLogger = createSubsystemLogger("telegram/draft-stream");
@@ -90,6 +91,13 @@ export function createDraftState(params: TurnConfig): TelegramDraftStateSlice {
       linkPreview: params.telegramCfg.linkPreview,
       minInitialChars: DRAFT_MIN_INITIAL_CHARS,
       renderText: renderDraftText,
+      // Fork: a Stop button on the live progress message (owner 2026-12-22, "the same type of
+      // stuff on Telegram" as the Discord fork's Stop button). It runs the native /stop, so who
+      // may use it and what it stops are /stop's. Progress mode only: there the draft is never
+      // the answer (it is deleted when the reply arrives), in other modes it becomes the answer.
+      ...(params.streamMode === "progress" && laneName === "answer"
+        ? { replyMarkup: buildTelegramStopButtonMarkup() }
+        : {}),
       onRetainedPage: (page) => {
         lanes[laneName].retainedPromptContextPages.push({
           messageId: page.messageId,
