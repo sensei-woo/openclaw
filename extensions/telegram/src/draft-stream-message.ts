@@ -89,7 +89,10 @@ export async function editTelegramDraftMessage(params: {
   linkPreviewParams: NonNullable<Parameters<Bot["api"]["editMessageText"]>[3]>;
   request: <T>(send: () => Promise<T>) => Promise<T>;
   warn?: (message: string) => void;
+  /** Fork: an inline keyboard kept on every edit (Telegram drops one an edit omits). */
+  replyMarkup?: unknown;
 }): Promise<TelegramDraftMessageSnapshot> {
+  const markup = params.replyMarkup ? { reply_markup: params.replyMarkup as never } : {};
   const delivery = await deliverDraftPage<unknown>({
     page: params.page,
     context: "stream preview edit",
@@ -101,12 +104,14 @@ export async function editTelegramDraftMessage(params: {
           chat_id: params.chatId,
           message_id: params.messageId,
           rich_message: richMessage,
+          ...markup,
         });
       }
       const other = {
         ...(parseMode ? { parse_mode: parseMode } : {}),
         ...(entities?.length ? { entities } : {}),
         ...params.linkPreviewParams,
+        ...markup,
       };
       // Preserve grammY's call shape when no preview options apply.
       return Object.keys(other).length > 0
@@ -125,8 +130,11 @@ export async function sendTelegramDraftMessage(params: {
   linkPreviewParams: Record<string, unknown>;
   assertCurrentSend: () => void;
   warn?: (message: string) => void;
+  /** Fork: an inline keyboard on the preview message (the Stop button). */
+  replyMarkup?: unknown;
 }) {
   const { chatId, linkPreviewParams, page, assertCurrentSend } = params;
+  const markup = params.replyMarkup ? { reply_markup: params.replyMarkup as never } : {};
   const sendPlannedMessage = (sendMessageParams: Record<string, unknown>) =>
     deliverDraftPage<Message>({
       page,
@@ -139,12 +147,14 @@ export async function sendTelegramDraftMessage(params: {
               chat_id: chatId,
               rich_message: richMessage,
               ...sendMessageParams,
+              ...markup,
             })
           : params.api.sendMessage(chatId, text, {
               ...(parseMode ? { parse_mode: parseMode } : {}),
               ...(entities?.length ? { entities } : {}),
               ...sendMessageParams,
               ...linkPreviewParams,
+              ...markup,
             });
       },
     });

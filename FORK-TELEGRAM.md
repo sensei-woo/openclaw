@@ -80,6 +80,35 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
   (completed / error / no result) with rules not to redo completed ones and to check state first.
 - No config key: nothing to unset before a rollback.
 
+## Discord-fork parity on Telegram (owner 2026-12-22: "the same type of stuff on Telegram")
+
+- **Stop button** (`extensions/telegram/src/stop-button.ts`): "⏹ Stop" on the live progress
+  message (progress streaming mode, answer lane only), kept on every draft edit. A tap is the
+  native `/stop` through the callback router, so who may use it and what it stops are `/stop`'s;
+  the tap is never claimed and the keyboard never cleared, so a refused tap leaves it for someone
+  allowed. The progress message is deleted with its button when the reply arrives; one that stays
+  after a failed turn keeps a harmless button ("Nothing was running"). No config key.
+- **Activation notice and catch-up** (`extensions/telegram/src/activation-notice.ts`,
+  `channels.telegram.activationNotice {enabled, maxMessages, maxAgeHours}`, same shape as
+  Discord's). Stock Telegram already obeys `/activation`; it only never told the group. A change
+  posts a notice; a switch to always with skipped messages offers Yes/No to owners. Telegram bots
+  cannot read history, so the backlog is the chat window OpenClaw kept (the command turn's
+  InboundHistory, up to `historyLimit`), snapshotted with the offer in memory; an offer from
+  before a restart answers "expired". **Unset the key before any rollback** (stock rejects it).
+- **Continue button on Telegram** is a native keyboard button (`channelData.telegram.buttons`):
+  a portable presentation on the command-reply path echoed "[▶️ Continue]" into the text.
+- **Claude 5 thinking levels** (`src/plugins/provider-claude-thinking.ts`): a 5.x minor newer than
+  5.5 (Opus/Sonnet 5.6, …) takes the 5.5 profile instead of the 5.0 one, and every Claude 5
+  profile keeps its levels when the catalog row has no reasoning flag (the `reasoning: true`
+  config entries only covered models listed in the config).
+- **No Telegram equivalent, not built:** voice archive, record/meeting/per-channel voice modes,
+  follow backoff and the live call view (bots cannot join Telegram voice chats); component
+  `ttlMs` and plugin component specs (Discord's component registry; Telegram callback data does
+  not expire and presses are already claimed); private threads (no such thing; ephemeral sends
+  cover "only one person sees it"); per-message link previews (stock has the channel-level
+  `linkPreview`). **Possible, not asked:** thread titles (bots can name forum topics, our groups
+  are not forums) and per-group `streaming` (stock has it per account only).
+
 ## Build
 
 In a worktree of this branch with the monorepo's dependencies installed (`pnpm install

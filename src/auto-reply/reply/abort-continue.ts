@@ -44,6 +44,7 @@ const MAX_TICKETS = 2_000;
 const MAX_REQUESTERS = 1_000;
 /** Channels that render the button and route its press back here. */
 const BUTTON_PROVIDERS = new Set(["discord", "telegram"]);
+const CONTINUE_LABEL = "▶️ Continue";
 
 export const ABORT_CONTINUE_TEXT = {
   refused: "Only the person who asked, or the owner, can continue this.",
@@ -197,11 +198,15 @@ export function rememberAbortContinueRequester(sessionKey: string | undefined, c
  * A Continue button for the reply to a Stop that aborted a run in `targetSessionKey`, or
  * undefined (channel without buttons, no known requester, storage failure). Never throws.
  */
-export async function createAbortContinuePresentation(params: {
+export async function createAbortContinueReplyParts(params: {
   cfg: OpenClawConfig;
   ctx: MsgContext;
   targetSessionKey: string | undefined;
-}): Promise<MessagePresentation | undefined> {
+}): Promise<
+  | { presentation: MessagePresentation }
+  | { channelData: { telegram: { buttons: Array<Array<{ text: string; callback_data: string }>> } } }
+  | undefined
+> {
   try {
     const provider = providerOf(params.ctx);
     if (!params.targetSessionKey || !provider || !BUTTON_PROVIDERS.has(provider)) {
@@ -244,22 +249,21 @@ export async function createAbortContinuePresentation(params: {
     };
     await openStores().tickets.register(id, ticket, { ttlMs: TICKET_TTL_MS });
     logVerbose(`abort-continue: ticket ${id} for ${sessionKey} (requester ${requester.senderId})`);
+    const value = stampAgentControlValue(`${ABORT_CONTINUE_VALUE_PREFIX}${id}`);
+    if (provider === "telegram") {
+      // A native Telegram button: a portable presentation on this command-reply path also
+      // echoed its label into the message body ("[▶️ Continue]", seen live 2026-12-22).
+      return { channelData: { telegram: { buttons: [[{ text: CONTINUE_LABEL, callback_data: value }]] } } };
+    }
     return {
-      blocks: [
-        {
-          type: "buttons",
-          buttons: [
-            {
-              label: "▶️ Continue",
-              style: "primary",
-              action: {
-                type: "callback",
-                value: stampAgentControlValue(`${ABORT_CONTINUE_VALUE_PREFIX}${id}`),
-              },
-            },
-          ],
-        },
-      ],
+      presentation: {
+        blocks: [
+          {
+            type: "buttons",
+            buttons: [{ label: CONTINUE_LABEL, style: "primary", action: { type: "callback", value } }],
+          },
+        ],
+      },
     };
   } catch (error) {
     logVerbose(`abort-continue: no button: ${String(error)}`);

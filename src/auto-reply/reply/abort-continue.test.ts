@@ -5,7 +5,7 @@ import {
   buildAbortContinuePrompt,
   checkAbortContinuePress,
   collectStoppedRunToolCalls,
-  createAbortContinuePresentation,
+  createAbortContinueReplyParts,
   handleAbortContinuePress,
   matchAbortContinuePress,
   rememberAbortContinueRequester,
@@ -92,12 +92,12 @@ async function stopRun(stopper = OWNER): Promise<string> {
     }),
   );
   session = { sessionId: "s1", startedAt: 1_000, abortedLastRun: true };
-  const presentation = await createAbortContinuePresentation({
+  const parts = (await createAbortContinueReplyParts({
     cfg,
     ctx: discordCtx(stopper, "/stop"),
     targetSessionKey: SESSION,
-  });
-  const block = presentation?.blocks[0] as { buttons: Array<{ action: { value: string } }> };
+  })) as { presentation: { blocks: unknown[] } };
+  const block = parts.presentation.blocks[0] as { buttons: Array<{ action: { value: string } }> };
   const value = block.buttons[0]!.action.value;
   expect(value.startsWith("::abortcont:")).toBe(true);
   return matchAbortContinuePress(`callback_data: ${value.slice(2)}`)!;
@@ -111,7 +111,7 @@ function press(senderId: string, id: string, sessionKey = SESSION) {
 describe("abort-continue button", () => {
   it("is offered only on button channels with a known requester", async () => {
     expect(
-      await createAbortContinuePresentation({
+      await createAbortContinueReplyParts({
         cfg,
         ctx: discordCtx(OWNER, "/stop"),
         targetSessionKey: SESSION,
@@ -120,10 +120,10 @@ describe("abort-continue button", () => {
     rememberAbortContinueRequester(SESSION, discordCtx(REQUESTER, "hi"));
     const slack = buildTestCtx({ Provider: "slack", Surface: "slack", SenderId: OWNER });
     expect(
-      await createAbortContinuePresentation({ cfg, ctx: slack, targetSessionKey: SESSION }),
+      await createAbortContinueReplyParts({ cfg, ctx: slack, targetSessionKey: SESSION }),
     ).toBeUndefined();
     expect(
-      await createAbortContinuePresentation({
+      await createAbortContinueReplyParts({
         cfg,
         ctx: discordCtx(OWNER, "/stop"),
         targetSessionKey: SESSION,
@@ -135,7 +135,7 @@ describe("abort-continue button", () => {
     rememberAbortContinueRequester(SESSION, discordCtx(REQUESTER, "do the thing"));
     rememberAbortContinueRequester(SESSION, discordCtx(OWNER, "/status"));
     rememberAbortContinueRequester(SESSION, discordCtx("999", "beep", { SenderIsBot: true }));
-    await createAbortContinuePresentation({
+    await createAbortContinueReplyParts({
       cfg,
       ctx: discordCtx(OWNER, "/stop"),
       targetSessionKey: SESSION,
@@ -225,6 +225,22 @@ describe("abort-continue press", () => {
     const id = await stopRun();
     await press(STRANGER, id).result;
     expect(await press(STRANGER, id).result).toMatchObject({ reason: "rate-limited" });
+  });
+});
+
+describe("telegram button", () => {
+  it("is a native Telegram button, so its label is not echoed into the text", async () => {
+    const tg = (senderId: string, body: string) =>
+      buildTestCtx({ Provider: "telegram", Surface: "telegram", SenderId: senderId, Body: body, CommandBody: body, RawBody: body });
+    rememberAbortContinueRequester(SESSION, tg(REQUESTER, "go"));
+    const parts = await createAbortContinueReplyParts({ cfg, ctx: tg(OWNER, "/stop"), targetSessionKey: SESSION });
+    expect(parts).toEqual({
+      channelData: {
+        telegram: {
+          buttons: [[{ text: "▶️ Continue", callback_data: expect.stringMatching(/^::abortcont:/) }]],
+        },
+      },
+    });
   });
 });
 

@@ -46,6 +46,37 @@ export function resolveClaudeThinkingProfile(
   options?: { includeNativeMax?: boolean },
 ): ProviderThinkingProfile {
   const ref = { id: modelId, params };
+  // Fork: every Claude 5 model reasons, so its levels survive a catalog row without a reasoning
+  // flag (Opus/Sonnet 5.6 rows showed no thinking levels, 2026-12-22).
+  const profile = resolveClaudeThinkingProfileBase(ref, options);
+  return isClaude5Family(modelId) ? { ...profile, preserveWhenCatalogReasoningFalse: true } : profile;
+}
+
+// A Claude 5 minor newer than the ones listed below takes the newest known minor's contract
+// (5.5), not the original 5.0 one: a new minor keeps its predecessor's thinking rules far more
+// often than it reverts to the first release's.
+const LATER_CLAUDE_5_MINOR = /(?:^|[^a-z0-9])claude-(opus|sonnet|haiku)-5-([6-9]|[1-9]\d)(?=$|[^0-9])/;
+
+function isClaude5Family(modelId: string): boolean {
+  return /(?:^|[^a-z0-9])claude-(?:opus|sonnet|haiku|fable|mythos)-5(?=$|[^0-9])/.test(
+    modelId.toLowerCase(),
+  );
+}
+
+function resolveClaudeThinkingProfileBase(
+  ref: { id: string; params?: Record<string, unknown> },
+  options?: { includeNativeMax?: boolean },
+): ProviderThinkingProfile {
+  const later = LATER_CLAUDE_5_MINOR.exec(ref.id.toLowerCase())?.[1];
+  if (later === "opus") {
+    return CLAUDE_OPUS_55_THINKING_PROFILE;
+  }
+  if (later === "sonnet") {
+    return CLAUDE_SONNET_55_THINKING_PROFILE;
+  }
+  if (later === "haiku") {
+    return CLAUDE_HAIKU_55_THINKING_PROFILE;
+  }
   if (resolveClaudeHaiku55ModelIdentity(ref)) {
     return CLAUDE_HAIKU_55_THINKING_PROFILE;
   }

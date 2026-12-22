@@ -43,7 +43,7 @@ import {
   sendReplyWithTranscriptMirror,
 } from "./dispatch-from-config.transcript.js";
 import {
-  createAbortContinuePresentation,
+  createAbortContinueReplyParts,
   matchAbortContinuePress,
   rememberAbortContinueRequester,
 } from "./abort-continue.js";
@@ -253,8 +253,8 @@ export async function prepareDispatchOperation(state: PrepareDispatchOperationCo
       state.markInboundDedupeReplayUnsafe();
     }
     // Fork: a Stop that aborted a run offers to continue it (abort-continue.ts).
-    const presentation = fastAbort.aborted
-      ? await createAbortContinuePresentation({
+    const continueParts = fastAbort.aborted
+      ? await createAbortContinueReplyParts({
           cfg,
           ctx,
           targetSessionKey: normalizeOptionalString(ctx.CommandTargetSessionKey) ?? sessionKey,
@@ -263,7 +263,7 @@ export async function prepareDispatchOperation(state: PrepareDispatchOperationCo
     return await finishFastCommand({
       payload: {
         text: formatAbortReplyTextResolver(fastAbort),
-        ...(presentation ? { presentation } : {}),
+        ...continueParts,
       },
       reason: "fast_abort",
       logKind: "fast_abort",

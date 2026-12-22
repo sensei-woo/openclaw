@@ -56,6 +56,8 @@ import {
 import type { TelegramGetChat } from "./bot/types.js";
 import { precheckTelegramAbortContinuePress } from "./abort-continue-press.js";
 import { consumeTelegramButtonPress } from "./callback-press.js";
+import { isTelegramStopButtonData } from "./stop-button.js";
+import { handleTelegramCatchupPress, isTelegramCatchupData } from "./activation-notice.js";
 import {
   getTelegramCallbackQueryAnswerPromise,
   startTelegramCallbackQueryAnswer,
@@ -639,6 +641,45 @@ export function createTelegramCallbackRouter({
         return;
       }
 
+      // Fork: the activation catch-up offer (activation-notice.ts). Owners only; Yes becomes one
+      // turn in the group, as the owner who pressed, over the messages snapshotted with the offer.
+      if (isTelegramCatchupData(data)) {
+        const senderLabel = callback.from?.username
+          ? `@${callback.from.username}`
+          : (callback.from?.first_name ?? "an owner");
+        const outcome = await handleTelegramCatchupPress({
+          api: bot.api,
+          cfg: runtimeCfg,
+          accountId,
+          data,
+          senderId,
+          senderLabel,
+          chatId,
+          messageId: callbackMessage.message_id,
+          messageText: (callbackMessage as { text?: string }).text,
+        });
+        if (typeof outcome === "object") {
+          const catchupMessage = buildSyntheticTextMessage({
+            base: withResolvedTelegramForumFlag(callbackMessage, isForum),
+            from: callback.from,
+            text: outcome.prompt,
+            date: resolveTelegramUpdateReceivedAtSeconds(ctx.update),
+          });
+          await processMessageWithReplyChain({
+            ctx: buildSyntheticContext(ctx, catchupMessage),
+            msg: catchupMessage,
+            allMedia: [],
+            storeAllowFrom,
+            options: {
+              threadSpec,
+              forceWasMentioned: true,
+              messageIdOverride: callback.id,
+              channelIngressResolvers: [senderIngress],
+            },
+          });
+        }
+        return;
+      }
       // Fork: a Continue press on a stopped run is checked for who pressed before it is claimed,
       // so a refusal is private and the button stays live for the requester or the owner.
       const continuePrecheck = await precheckTelegramAbortContinuePress({
@@ -658,15 +699,19 @@ export function createTelegramCallbackRouter({
       }
       // richButtons: a press is claimed once (persisted) and greys out its row or keyboard;
       // a repeat press, however fast or however long after a restart, starts no turn.
-      const press = await consumeTelegramButtonPress({
-        api: bot.api,
-        cfg: runtimeCfg,
-        accountId,
-        callbackMessage,
-        callbackData: callback.data ?? "",
-        senderId,
-        callbackDataOnKeyboard: callbackDataOnMessage,
-      });
+      // Fork: the progress Stop button is never claimed or cleared (stop-button.ts).
+      const stopButton = isTelegramStopButtonData(data);
+      const press = stopButton
+        ? ("stop-button" as const)
+        : await consumeTelegramButtonPress({
+            api: bot.api,
+            cfg: runtimeCfg,
+            accountId,
+            callbackMessage,
+            callbackData: callback.data ?? "",
+            senderId,
+            callbackDataOnKeyboard: callbackDataOnMessage,
+          });
       if (press === "repeat") {
         return;
       }
