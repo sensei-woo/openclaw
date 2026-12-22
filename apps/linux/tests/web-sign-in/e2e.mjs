@@ -127,10 +127,12 @@ if (variant === "patched") {
     const home = path.join(os.homedir(), ".openclaw");
     const files = fs.existsSync(home) ? fs.readdirSync(home) : [];
     const runtime = fs.existsSync(path.join(roots[0], "browser-runtime")) ? fs.readdirSync(path.join(roots[0], "browser-runtime")) : [];
-    const app = JSON.parse(powershell("ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name)"));
+    const app = JSON.parse(powershell("ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Where-Object CreationDate | Select-Object ProcessId,ParentProcessId,Name,@{n='Born';e={$_.CreationDate.ToFileTimeUtc()}})"));
     const ids = new Set(app.filter((entry) => entry.Name === "openclaw-desktop.exe").map((entry) => entry.ProcessId));
+    // Windows reuses process ids, so an older process can name one of ours as its parent.
+    const born = new Map(app.map((entry) => [entry.ProcessId, entry.Born]));
     if (!ids.size) throw new Error("the app is not running");
-    for (let grew = true; grew;) { grew = false; for (const entry of app) if (ids.has(entry.ParentProcessId) && !ids.has(entry.ProcessId)) { ids.add(entry.ProcessId); grew = true; } }
+    for (let grew = true; grew;) { grew = false; for (const entry of app) if (ids.has(entry.ParentProcessId) && !ids.has(entry.ProcessId) && entry.Born >= born.get(entry.ParentProcessId)) { ids.add(entry.ProcessId); grew = true; } }
     const children = [...new Set(app.filter((entry) => ids.has(entry.ProcessId)).map((entry) => entry.Name))];
     const services = powershell("@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'openclaw' }).Count + @(Get-Service | Where-Object { $_.Name -match 'openclaw' }).Count; exit 0");
     const summary = `~/.openclaw: ${files.join() || "absent or empty"}; browser-runtime: ${runtime.join() || "absent or empty"}; app processes: ${children.join()}; services and tasks: ${services}`;
