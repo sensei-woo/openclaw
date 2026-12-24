@@ -12,6 +12,7 @@ import { resetSessionControllerStateForTest } from "../../sessions/session-lifec
 import { createSuiteTempRootTracker } from "../../test-helpers/temp-dir.js";
 import {
   createAbortContinueReplyParts,
+  handleAbortContinuePress,
   matchAbortContinuePress,
   rememberAbortContinueRequester,
   setAbortContinueTestSeams,
@@ -269,5 +270,54 @@ describe("Stop button without /stop access", () => {
     const ticket = tickets.get(matchAbortContinuePress(`callback_data: ${value.slice(2)}`)!);
     expect(JSON.stringify(ticket)).toContain(STARTER);
     expect(JSON.stringify(ticket)).not.toContain(CREATOR);
+  });
+
+  it.each([
+    { who: "the starter", presser: STARTER },
+    { who: "an owner", presser: OWNER },
+  ])("a run resumed by $who is still the starter's to stop", async ({ presser }) => {
+    const tickets = new Map<string, AbortContinueTicket>();
+    const claims = new Set<string>();
+    setAbortContinueTestSeams({
+      stores: {
+        tickets: {
+          register: async (key: string, value: AbortContinueTicket) => {
+            tickets.set(key, value);
+          },
+          lookup: async (key: string) => tickets.get(key),
+        },
+        claims: {
+          registerIfAbsent: async (key: string) => !claims.has(key) && Boolean(claims.add(key)),
+          lookup: async () => undefined,
+        },
+      },
+      readSession: async () => ({ sessionId: "session-a", startedAt: 1, abortedLastRun: true }),
+      readTranscript: async () => [],
+    });
+    rememberAbortContinueRequester(SESSION, ctxFrom(STARTER, "post the report"));
+    const first = await startRun(STARTER);
+    const { startedBy } = await press(STARTER);
+    await expect.poll(() => running.includes(first) && first.abortSignal.aborted).toBe(true);
+    first.complete();
+    await createAbortContinueReplyParts({
+      cfg,
+      ctx: ctxFrom(STARTER, "/stop"),
+      targetSessionKey: SESSION,
+      startedBy,
+    });
+    const ticketId = [...tickets.keys()][0]!;
+    const ctx = ctxFrom(presser, `callback_data: abortcont:${ticketId}`);
+    const outcome = await handleAbortContinuePress({ cfg, ctx, ticketId, sessionKey: SESSION });
+    expect(outcome.kind).toBe("continue");
+
+    // Dispatch goes on with the context the press left behind.
+    const resumed = await startRun(ctx.SenderId!);
+    expect(check(STARTER)).toEqual({ allowed: true });
+    expect(check(OWNER)).toEqual({ allowed: true });
+    expect(check(OUTSIDER)).toMatchObject({ allowed: false, reason: "refused" });
+    expect(await press(OUTSIDER)).toEqual({ handled: true, aborted: false });
+    expect(resumed.abortSignal.aborted).toBe(false);
+    expect((await press(STARTER)).aborted).toBe(true);
+    expect(resumed.abortSignal.aborted).toBe(true);
   });
 });

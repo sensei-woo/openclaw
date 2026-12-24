@@ -217,7 +217,13 @@ export function createTelegramDraftStream(params: {
     runAuthorizedTelegramRequest(assertCurrent, () =>
       streamState.final
         ? run()
-        : runReplaceableTelegramRequest(run, threadParams ?? {}, previewTurn),
+        : runReplaceableTelegramRequest(
+            run,
+            threadParams ?? {},
+            previewTurn,
+            // Fork: until it is up, nobody can press Stop.
+            params.replyMarkup !== undefined && streamMessageId === undefined,
+          ),
     );
   const scheduleProviderMessageObservation = (message: Message | undefined) => {
     if (!message) {
