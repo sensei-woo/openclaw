@@ -4,6 +4,7 @@ import { readRootJsonObjectSync } from "@openclaw/fs-safe/json";
 import { isEmbeddedStandaloneModule, resolveRuntimeScriptEnv } from "../../cli-invocation.mjs";
 import { resolveRuntimeProcessDistRoot } from "../../runtime-process-bootstrap.generated.mjs";
 import { isBunRuntime } from "../daemon/runtime-binary.js";
+import { findSplitBundledPluginRoot } from "../plugins/bundled-plugin-split.js";
 import { runtimeProcessEntrypoints } from "./runtime-process-entrypoints.js";
 
 declare const SEALED_RUNTIME_BUILD: boolean;
@@ -23,6 +24,10 @@ export function resolveRuntimeWorkerUrl(params: {
     return pathToFileURL(path.join(params.root, "dist", params.distWorkerPath));
   }
   const currentPath = fileURLToPath(params.currentModuleUrl);
+  const splitRoot = params.package && findSplitBundledPluginRoot(currentPath, params.package.name);
+  if (params.package && splitRoot) {
+    return pathToFileURL(path.join(splitRoot, params.package.distWorkerPath));
+  }
   const distRoot = resolveRuntimeProcessDistRoot(currentPath);
   if (distRoot !== undefined) {
     let workerPath = params.distWorkerPath;

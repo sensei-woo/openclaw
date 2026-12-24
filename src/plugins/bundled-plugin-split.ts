@@ -23,3 +23,26 @@ export function isSplitBundledPlugin(id: string, rootDir: string): boolean {
     fs.existsSync(path.join(rootDir, SPLIT_BUNDLED_PLUGIN_MARKER))
   );
 }
+
+/**
+ * Package root of the split plugin that owns a module, for its package-local worker files. Works
+ * from the captured copy too, where neither core's dist/ nor its package.json is above the module.
+ */
+export function findSplitBundledPluginRoot(
+  modulePath: string,
+  packageName: string,
+): string | undefined {
+  const id = packageName.replace(/^@openclaw\//u, "");
+  if (!SPLIT_BUNDLED_PLUGIN_IDS.has(id)) {
+    return undefined;
+  }
+  // Built modules sit in the package root, .setup/ or src/<dir>/.
+  let dir = path.dirname(modulePath);
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (isSplitBundledPlugin(id, dir)) {
+      return dir;
+    }
+    dir = path.dirname(dir);
+  }
+  return undefined;
+}
