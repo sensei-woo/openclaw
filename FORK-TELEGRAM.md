@@ -90,6 +90,8 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
   ("Nothing was running"). No config key. When it appears and who may use it: next section.
   A press carries `MessageSidIsEvent`: its id is not in message order, so the Stop's place in the
   chat is kept by time only (as an id it made CISCO skip every later message, 2026-12-23).
+  A message whose time is later than the Stop is never skipped, whatever the two ids
+  (`abort-cutoff.ts`): Discord and Telegram DMs share a session, and their ids do not compare.
 - **Activation notice and catch-up** (`extensions/telegram/src/activation-notice.ts`,
   `channels.telegram.activationNotice {enabled, maxMessages, maxAgeHours}`, same shape as
   Discord's). Stock Telegram already obeys `/activation`; it only never told the group. A change

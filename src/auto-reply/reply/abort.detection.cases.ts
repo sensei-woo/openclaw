@@ -109,6 +109,12 @@ export function registerAbortDetectionCases(
     // So is a pressed Continue, whose id may be below the Stop's.
     expect(skips(stopPress, at("217093238396409026", 7000, true))).toBe(false);
     expect(skips(at("63", 5000), at("12", 6000, true))).toBe(false);
+    // A /stop typed in Discord does not silence the same session's Telegram chat.
+    expect(skips(at("1453219876543210987", 5000), at("61", 6000))).toBe(false);
+    expect(skips(at("1453219876543210987", 5000), at("61", 4000))).toBe(true);
+    // Telegram times are whole seconds, so the id still decides within one.
+    expect(skips(at("63", 5000), at("62", 5000))).toBe(true);
+    expect(skips(at("63", 5000), at("64", 5000))).toBe(false);
   });
 
   it("falls back to timestamp cutoff when message IDs are unavailable", () => {

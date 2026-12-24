@@ -65,6 +65,13 @@ export function shouldSkipMessageByAbortCutoff(params: {
   messageSid?: string;
   timestamp?: number;
 }): boolean {
+  const cutoffTimestamp = asFiniteNumber(params.cutoffTimestamp);
+  const timestamp = asFiniteNumber(params.timestamp);
+  // Fork: a message sent after the Stop is never stale, whatever its id. One person's Discord and
+  // Telegram DMs share a session, and a /stop typed in Discord (a huge id) silenced their Telegram.
+  if (cutoffTimestamp !== undefined && timestamp !== undefined && timestamp > cutoffTimestamp) {
+    return false;
+  }
   const cutoffSid = normalizeOptionalString(params.cutoffMessageSid);
   const currentSid = normalizeOptionalString(params.messageSid);
   if (cutoffSid && currentSid) {
@@ -77,8 +84,6 @@ export function shouldSkipMessageByAbortCutoff(params: {
       return true;
     }
   }
-  const cutoffTimestamp = asFiniteNumber(params.cutoffTimestamp);
-  const timestamp = asFiniteNumber(params.timestamp);
   return cutoffTimestamp !== undefined && timestamp !== undefined && timestamp <= cutoffTimestamp;
 }
 

@@ -3,7 +3,7 @@ import path from "node:path";
 import { expectDefined } from "@openclaw/normalization-core/expect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { clearRuntimeConfigSnapshot, setRuntimeConfigSnapshot } from "../../config/config.js";
-import { replaceSessionEntry } from "../../config/sessions/session-accessor.js";
+import { loadSessionEntry, replaceSessionEntry } from "../../config/sessions/session-accessor.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { ReplyOperation } from "../../sessions/session-controller.contracts.js";
 import { captureSessionTarget } from "../../sessions/session-controller.lifecycle.js";
@@ -17,6 +17,11 @@ import {
   setAbortContinueTestSeams,
   type AbortContinueTicket,
 } from "./abort-continue.js";
+import {
+  readAbortCutoffFromSessionEntry,
+  resolveAbortCutoffFromContext,
+  shouldSkipMessageByAbortCutoff,
+} from "./abort-cutoff.js";
 import { tryFastAbortFromMessage } from "./abort.js";
 import { enqueueFollowupRun } from "./queue.js";
 import { createQueueTestRun } from "./queue.test-helpers.js";
@@ -197,6 +202,36 @@ describe("Stop button without /stop access", () => {
     expect(check(STARTER)).toMatchObject({ allowed: false, reason: "refused" });
     expect(await press(STARTER)).toEqual({ handled: true, aborted: false });
     expect(next.abortSignal.aborted).toBe(false);
+  });
+
+  it.each([
+    { who: "someone with /stop", senderId: OWNER, extra: { CommandAuthorized: true } },
+    { who: "the run's starter", senderId: STARTER, extra: { StopRunOnly: true } },
+  ])("answers the message after a Stop pressed by $who", async ({ who, senderId, extra }) => {
+    const operation = await startRun(STARTER);
+    const pressed = ctxFrom(senderId, "/stop", {
+      ...extra,
+      MessageSid: "317093238396409026",
+      MessageSidIsEvent: true,
+      Timestamp: 5000,
+    });
+    expect((await tryFastAbortFromMessage({ ctx: pressed, cfg })).aborted, who).toBe(true);
+    expect(operation.abortSignal.aborted).toBe(true);
+    const entry = loadSessionEntry({ storePath, sessionKey: SESSION });
+    expect(entry?.abortedLastRun).toBe(true);
+    expect(entry?.abortCutoffMessageSid).toBeUndefined();
+    const cutoff = readAbortCutoffFromSessionEntry(entry);
+    const next = resolveAbortCutoffFromContext(
+      ctxFrom(senderId, "and now?", { MessageSid: "61", Timestamp: 6000 }),
+    );
+    expect(
+      shouldSkipMessageByAbortCutoff({
+        cutoffMessageSid: cutoff?.messageSid,
+        cutoffTimestamp: cutoff?.timestamp,
+        messageSid: next?.messageSid,
+        timestamp: next?.timestamp,
+      }),
+    ).toBe(false);
   });
 
   it("leaves typed /stop refused for the starter", async () => {
