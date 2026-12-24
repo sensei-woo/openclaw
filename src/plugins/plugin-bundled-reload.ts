@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPathInside } from "../infra/path-guards.js";
 import { readRuntimeDependencyOwnership } from "../infra/runtime-dependency-ownership.js";
+import { isSplitBundledPlugin } from "./bundled-plugin-split.js";
 
 /** Serializable ownership facts shared by capture workers and recovered generations. */
 export type BundledPluginReloadSource = {
@@ -25,7 +26,8 @@ export function resolveBundledPluginReloadSource(rootDir: string): BundledPlugin
     : [path.relative(hostRoot, rootDir)];
   // Build metadata excludes chunks reachable from core/SDK entries. Shared plugin-only
   // chunks may be captured independently; host-owned chunks must keep process identity.
-  if (built) {
+  // A split plugin carries all its own chunks; core's build metadata describes the ones it replaced.
+  if (built && !isSplitBundledPlugin(id, rootDir)) {
     const ownership = readRuntimeDependencyOwnership(hostRoot);
     if (!ownership) {
       throw new Error(
