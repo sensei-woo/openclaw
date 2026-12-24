@@ -306,6 +306,10 @@ async function executeAgentTurnInternalLoop(
         executionIdentityToken: admittedRunContext.current?.executionIdentityToken,
         transcriptStart: prepared,
       });
+      // Fork: presentation only, so it neither delays the run nor fails it.
+      void (async () => await params.opts?.onRunProgressStart?.())().catch((err: unknown) => {
+        logVerbose(`run progress start failed: ${String(err)}`);
+      });
     };
     const signalExecutionPhaseForTyping = (
       info: Parameters<NonNullable<RunEmbeddedAgentParams["onExecutionPhase"]>>[0],

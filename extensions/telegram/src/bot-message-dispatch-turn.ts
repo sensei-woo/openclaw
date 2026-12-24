@@ -337,7 +337,13 @@ function createTelegramDispatchReplyOptions(
             turn.progressCompositor.resetReasoningProgress();
           })
       : () => false,
+    // Fork: show the progress message and its Stop button when the run starts (stop-button.ts).
+    onRunProgressStart:
+      turn.streamMode === "progress" && turn.answerLane.stream && !isRoomEvent
+        ? () => turn.instantProgress.arm()
+        : undefined,
     onQueuedFollowupAdmitted: () => {
+      turn.instantProgress.reset();
       hasRepliedRef.value = false;
       beginDraftQueuedFollowup(turn);
       turn.previewLifecycle.reset();
@@ -345,6 +351,7 @@ function createTelegramDispatchReplyOptions(
       turn.progressCompositor.beginNewTurn({ force: true });
     },
     onQueuedFollowupSettled: async () => {
+      turn.instantProgress.cancel();
       turn.progressCompositor.cancel();
       await turn.draftEventQueue;
       await cleanupDrafts(turn, turn.isSuperseded());

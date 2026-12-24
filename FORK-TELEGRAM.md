@@ -84,10 +84,10 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
 
 - **Stop button** (`extensions/telegram/src/stop-button.ts`): "⏹ Stop" on the live progress
   message (progress streaming mode, answer lane only), kept on every draft edit. A tap is the
-  native `/stop` through the callback router, so who may use it and what it stops are `/stop`'s;
-  the tap is never claimed and the keyboard never cleared, so a refused tap leaves it for someone
-  allowed. The progress message is deleted with its button when the reply arrives; one that stays
-  after a failed turn keeps a harmless button ("Nothing was running"). No config key.
+  native `/stop` through the callback router; the tap is never claimed and the keyboard never
+  cleared, so a refused tap leaves it for someone allowed. The progress message is deleted with its
+  button when the reply arrives; one that stays after a failed turn keeps a harmless button
+  ("Nothing was running"). No config key. When it appears and who may use it: next section.
 - **Activation notice and catch-up** (`extensions/telegram/src/activation-notice.ts`,
   `channels.telegram.activationNotice {enabled, maxMessages, maxAgeHours}`, same shape as
   Discord's). Stock Telegram already obeys `/activation`; it only never told the group. A change
@@ -108,6 +108,34 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
   cover "only one person sees it"); per-message link previews (stock has the channel-level
   `linkPreview`). **Possible, not asked:** thread titles (bots can name forum topics, our groups
   are not forums) and per-group `streaming` (stock has it per account only).
+
+## Stop button from the start of a run (`sensei/instant-stop`, owner ask 2026-12-23)
+
+- **When:** core calls the reply option `onRunProgressStart` once, when a run (or a queued
+  follow-up) really starts. In progress mode Telegram and Discord then post the progress message as
+  "Thinking…" with Stop after one second (`extensions/telegram/src/instant-progress-start.ts`),
+  instead of at the first tool. A quicker reply posts nothing. It obeys the gates other progress
+  obeys (room events, required visible replies, send policy), shows a configured
+  `streaming.progress.label` instead of "Thinking…", and is deleted even after a failed turn if no
+  work was ever shown in it.
+- **Who:** whoever may use `/stop`, unchanged, plus an owner or the person whose message started the
+  run in progress, for that run only (`src/auto-reply/reply/stop-button-check.ts`, which shares the
+  owner check with Continue). The starter is the run's own `requesterPrincipalKey`, so someone who
+  writes into the run later does not take it over. Others get a private refusal and the button stays.
+- **What a starter's press does:** `StopRunOnly` on the turn context, handled by
+  `src/auto-reply/reply/stop-own-run.ts`: it checks again, then cancels that one run. Queued
+  messages of other people stay. It grants no command access: `CommandAuthorized` is false and typed
+  `/stop` stays refused.
+- **Known limit:** a run started under a linked operator profile is keyed to the profile, not the
+  channel account, so its starter needs `/stop` access as before.
+- **Continue** after a button or fast `/stop` belongs to the stopped run's starter, not to whoever
+  wrote last in the session.
+- No config key: nothing to unset before a rollback.
+
+**Telegram needs progress mode for the button.** Set `channels.telegram.streaming.mode` to
+`"progress"` (from `"partial"`); streaming settings reload without a restart. The reader then sees a
+temporary status message with Stop and gets the finished answer as its own message, instead of the
+answer typing itself out. Back to live typing: set it to `"partial"`. Both values are stock.
 
 ## Build
 

@@ -56,11 +56,27 @@ export async function precheckTelegramAbortContinuePress(params: {
   if (check.reason === "claimed" || !check.message) {
     return "stop";
   }
-  // Only the presser sees the refusal: an ephemeral message in a group (allowed right after a
-  // callback even when the bot is not an admin), a plain reply in a private chat.
+  await sendTelegramPressRefusal({ ...params, text: check.message });
+  return "stop";
+}
+
+/**
+ * Answers a refused press so that only the presser sees it: an ephemeral message in a group
+ * (allowed right after a callback even when the bot is not an admin), a plain reply in a private
+ * chat. The Stop button's refusal uses it too.
+ */
+export async function sendTelegramPressRefusal(params: {
+  api: Pick<Api, "raw">;
+  text: string;
+  senderId: string;
+  chatId: number;
+  isGroup: boolean;
+  messageThreadId?: number;
+  callbackQueryId: string;
+}): Promise<void> {
   const base = {
     chat_id: params.chatId,
-    text: check.message,
+    text: params.text,
     ...(params.messageThreadId !== undefined ? { message_thread_id: params.messageThreadId } : {}),
   };
   const receiver = Number(params.senderId);
@@ -80,10 +96,9 @@ export async function precheckTelegramAbortContinuePress(params: {
     try {
       // SAFETY: Bot API 10.3 fields (ephemeral_message_parameters) are newer than grammY's types.
       await params.api.raw.sendMessage(request as never);
-      return "stop";
+      return;
     } catch (error) {
-      logVerbose(`telegram: continue refusal not delivered: ${String(error)}`);
+      logVerbose(`telegram: press refusal not delivered: ${String(error)}`);
     }
   }
-  return "stop";
 }

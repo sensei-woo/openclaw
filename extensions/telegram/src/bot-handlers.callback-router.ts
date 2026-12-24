@@ -56,7 +56,7 @@ import {
 import type { TelegramGetChat } from "./bot/types.js";
 import { precheckTelegramAbortContinuePress } from "./abort-continue-press.js";
 import { consumeTelegramButtonPress } from "./callback-press.js";
-import { isTelegramStopButtonData } from "./stop-button.js";
+import { isTelegramStopButtonData, precheckTelegramStopPress } from "./stop-button.js";
 import { handleTelegramCatchupPress, isTelegramCatchupData } from "./activation-notice.js";
 import {
   getTelegramCallbackQueryAnswerPromise,
@@ -701,6 +701,24 @@ export function createTelegramCallbackRouter({
       // a repeat press, however fast or however long after a restart, starts no turn.
       // Fork: the progress Stop button is never claimed or cleared (stop-button.ts).
       const stopButton = isTelegramStopButtonData(data);
+      const stopAccess = stopButton
+        ? await precheckTelegramStopPress({
+            api: bot.api,
+            cfg: runtimeCfg,
+            accountId,
+            senderId,
+            chatId,
+            isGroup,
+            threadSpec,
+            isForum,
+            effectiveGroupAllow: eventAuthContext.effectiveGroupAllow,
+            resolveSessionKey: async () => (await resolveSessionState()).sessionKey,
+            callbackQueryId: callback.id,
+          })
+        : undefined;
+      if (stopAccess === "stop") {
+        return;
+      }
       const press = stopButton
         ? ("stop-button" as const)
         : await consumeTelegramButtonPress({
@@ -733,6 +751,7 @@ export function createTelegramCallbackRouter({
         options: {
           threadSpec,
           ...(nativeCallbackCommand ? { commandSource: "native" as const } : {}),
+          ...(stopAccess === "run-only" ? { stopRunOnly: true } : {}),
           forceWasMentioned: true,
           messageIdOverride: callback.id,
           channelIngressResolvers: [senderIngress],

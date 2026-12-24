@@ -58,6 +58,8 @@ export type TelegramMessageContextOptions = {
   pluginCommandDispatch?: PluginCommandDispatch;
   /** Batched messages an authorized Stop dropped from this sender's buffer before dispatch. */
   cancelledQueuedCount?: number;
+  /** Fork: a Stop button press limited to the run in progress (stop-button.ts). */
+  stopRunOnly?: boolean;
 };
 
 export type TelegramPromptContextEntry = NonNullable<

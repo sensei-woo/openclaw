@@ -27,6 +27,7 @@
 import { randomBytes } from "node:crypto";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
+import { resolveRequesterPrincipalKey } from "../../agents/requester-origin.js";
 import { resolveSessionStorePathCore } from "../../config/sessions.js";
 import { resolveSessionAbortTarget } from "../../config/sessions/session-accessor.js";
 import { normalizeStoreSessionKey } from "../../config/sessions/store-entry.js";
@@ -37,6 +38,7 @@ import type { MessagePresentation } from "../../interactive/payload.js";
 import { createCorePluginStateKeyedStore } from "../../plugin-state/plugin-state-store.js";
 import { resolveCommandAuthorizationAsync } from "../command-auth.js";
 import type { MsgContext } from "../templating.js";
+import { checkStopButtonPress, ownerListMatches } from "./stop-button-check.js";
 
 export const ABORT_CONTINUE_VALUE_PREFIX = "abortcont:";
 const TICKET_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -133,6 +135,7 @@ export function setAbortContinueTestSeams(seams?: {
   sessionReadOverride = seams?.readSession;
   transcriptReadOverride = seams?.readTranscript;
   requesters.clear();
+  starters.clear();
   pressTimes.clear();
 }
 
@@ -142,6 +145,39 @@ export function setAbortContinueTestSeams(seams?: {
 // ticket then carries the snapshot across restarts.
 
 const requesters = new Map<string, AbortContinueRequester>();
+// The same snapshots per person, so a ticket can name who started the stopped run even when
+// someone else wrote into it afterwards.
+const starters = new Map<string, AbortContinueRequester>();
+
+function remember(
+  map: Map<string, AbortContinueRequester>,
+  key: string,
+  requester: AbortContinueRequester,
+) {
+  map.delete(key);
+  map.set(key, requester);
+  if (map.size > MAX_REQUESTERS) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) {
+      map.delete(oldest);
+    }
+  }
+}
+
+function starterKey(sessionKey: string, principal: string): string {
+  return `${sessionKey}\n${principal}`;
+}
+
+/**
+ * Who the Continue button on this Stop belongs to. `startedBy` is the stopped run's own requester;
+ * the latest writer stands in only when core could not name one for this channel (none bound, or
+ * an operator profile, which no channel sender id can be matched to here).
+ */
+function requesterOfStoppedRun(sessionKey: string, provider: string, startedBy?: string) {
+  return startedBy?.startsWith(`${JSON.stringify([provider]).slice(0, -1)},`)
+    ? starters.get(starterKey(sessionKey, startedBy))
+    : requesters.get(sessionKey);
+}
 
 function providerOf(ctx: MsgContext): string | undefined {
   return normalizeOptionalString(ctx.Provider ?? ctx.Surface ?? ctx.OriginatingChannel)?.toLowerCase();
@@ -169,8 +205,7 @@ export function rememberAbortContinueRequester(sessionKey: string | undefined, c
     return;
   }
   const key = normalizeStoreSessionKey(sessionKey);
-  requesters.delete(key);
-  requesters.set(key, {
+  const requester: AbortContinueRequester = {
     provider,
     ...(normalizeOptionalString(ctx.AccountId) ? { accountId: ctx.AccountId } : {}),
     senderId,
@@ -182,12 +217,15 @@ export function rememberAbortContinueRequester(sessionKey: string | undefined, c
     commandAuthorized: ctx.CommandAuthorized === true,
     label: senderLabel(ctx),
     at: Date.now(),
+  };
+  remember(requesters, key, requester);
+  const principal = resolveRequesterPrincipalKey({
+    messageProvider: provider,
+    accountId: ctx.AccountId,
+    senderId,
   });
-  if (requesters.size > MAX_REQUESTERS) {
-    const oldest = requesters.keys().next().value;
-    if (oldest !== undefined) {
-      requesters.delete(oldest);
-    }
+  if (principal) {
+    remember(starters, starterKey(key, principal), requester);
   }
 }
 
@@ -202,6 +240,8 @@ export async function createAbortContinueReplyParts(params: {
   cfg: OpenClawConfig;
   ctx: MsgContext;
   targetSessionKey: string | undefined;
+  /** The stopped run's own requester (requesterPrincipalKey), when the Stop knows it. */
+  startedBy?: string;
 }): Promise<
   | { presentation: MessagePresentation }
   | { channelData: { telegram: { buttons: Array<Array<{ text: string; callback_data: string }>> } } }
@@ -213,7 +253,7 @@ export async function createAbortContinueReplyParts(params: {
       return undefined;
     }
     const sessionKey = normalizeStoreSessionKey(params.targetSessionKey);
-    const requester = requesters.get(sessionKey);
+    const requester = requesterOfStoppedRun(sessionKey, provider, params.startedBy);
     // The button only goes back to the channel the run came from.
     if (!requester || requester.provider !== provider) {
       return undefined;
@@ -323,22 +363,6 @@ function overPressLimit(key: string, now = Date.now()): boolean {
   }
   pressTimes.set(key, times);
   return limited;
-}
-
-function ownerListMatches(cfg: OpenClawConfig, provider: string, senderId: string): boolean {
-  const list = (cfg.commands as { ownerAllowFrom?: Array<string | number> } | undefined)
-    ?.ownerAllowFrom;
-  if (!Array.isArray(list)) {
-    return false;
-  }
-  return list.some((raw) => {
-    const entry = String(raw).trim();
-    const colon = entry.indexOf(":");
-    if (colon <= 0) {
-      return entry === senderId;
-    }
-    return entry.slice(0, colon).toLowerCase() === provider && entry.slice(colon + 1) === senderId;
-  });
 }
 
 export type AbortContinueCheck =
@@ -716,6 +740,8 @@ type AbortContinueGlobal = {
   valuePrefix: string;
   parseValue: typeof parseAbortContinueValue;
   checkPress: typeof checkAbortContinuePress;
+  /** The ⏹ Stop button's check for people without /stop access (stop-button-check.ts). */
+  checkStop: typeof checkStopButtonPress;
 };
 
 export function installAbortContinueGlobal(): void {
@@ -729,6 +755,7 @@ export function installAbortContinueGlobal(): void {
     valuePrefix: ABORT_CONTINUE_VALUE_PREFIX,
     parseValue: parseAbortContinueValue,
     checkPress: checkAbortContinuePress,
+    checkStop: checkStopButtonPress,
   };
   target[key] = api;
 }

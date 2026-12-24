@@ -294,6 +294,14 @@ export async function executeFollowupTurn(params: {
             shouldEmitStructuredProgress(),
     ),
     onNarrationUpdate: wrap(sourceOpts?.onNarrationUpdate),
+    onRunProgressStart: sourceOpts?.onRunProgressStart
+      ? () =>
+          enqueueProgress(async () => {
+            if (progressAllowed()) {
+              await sourceOpts.onRunProgressStart?.();
+            }
+          })
+      : undefined,
     onPlanUpdate: wrapVisibility(sourceOpts?.onPlanUpdate),
     onApprovalEvent: wrapVisibility(sourceOpts?.onApprovalEvent, shouldEmitStructuredProgress),
     onPatchSummary: wrapVisibility(sourceOpts?.onPatchSummary, shouldEmitStructuredProgress),

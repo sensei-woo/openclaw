@@ -258,6 +258,7 @@ export async function prepareDispatchOperation(state: PrepareDispatchOperationCo
           cfg,
           ctx,
           targetSessionKey: normalizeOptionalString(ctx.CommandTargetSessionKey) ?? sessionKey,
+          startedBy: fastAbort.startedBy,
         })
       : undefined;
     return await finishFastCommand({

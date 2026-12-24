@@ -540,7 +540,10 @@ export function beginDraftQueuedFollowup(turn: Turn): void {
 }
 
 export async function cleanupDrafts(turn: Turn, superseded: boolean): Promise<void> {
+  // Fork: a failed turn keeps its progress as a record, but "Thinking…" alone records nothing and
+  // would leave a Stop button on a run that is over.
+  const startOnly = turn.instantProgress.startOnly && turn.activeAnswerDraftIsToolProgressOnly;
   await turn.previewLifecycle.cleanup({
-    failed: superseded || turn.dispatchError != null || turn.agentRunFailed,
+    failed: !startOnly && (superseded || turn.dispatchError != null || turn.agentRunFailed),
   });
 }

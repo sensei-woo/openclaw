@@ -255,6 +255,9 @@ export async function executeDispatch(state: PrepareDispatchExecutionReadyState)
                     },
                   }),
               onReasoningStream,
+              onRunProgressStart: wrapProgressCallback(params.replyOptions?.onRunProgressStart, {
+                forwardWhenSourceDeliverySuppressed: true,
+              }),
               onReasoningProgress: wrapProgressCallback(params.replyOptions?.onReasoningProgress, {
                 forwardWhenSourceDeliverySuppressed: true,
               }),

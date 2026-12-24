@@ -331,6 +331,8 @@ export async function resolveTelegramInboundBody(params: {
 
   if (
     isGroup &&
+    // Fork: core limits this press to the presser's own run; it grants no command access.
+    !options?.stopRunOnly &&
     (commandGate.shouldBlockControlCommand || (commandSource === "native" && !commandAuthorized))
   ) {
     logInboundDrop({

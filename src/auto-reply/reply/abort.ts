@@ -82,7 +82,8 @@ function resolveFastAbortRequest(params: FastAbortRequestParams) {
   const raw = ctx.commandText;
   const isGroup = normalizeOptionalLowercaseString(ctx.ChatType) === "group";
   const stripped = isGroup ? stripMentions(raw, ctx, cfg, resolveTargetAgentId()) : raw;
-  if (!isAbortRequestText(stripped)) {
+  // Fork: a Stop button press limited to its own run always ends in the Stop path.
+  if (!ctx.StopRunOnly && !isAbortRequestText(stripped)) {
     return undefined;
   }
 

@@ -22,6 +22,7 @@ import type { deliverReplies } from "./bot/delivery.js";
 import type { TelegramNativeQuoteCandidateByMessageId } from "./bot/native-quote.js";
 import type { TelegramStreamMode } from "./bot/types.js";
 import type { TelegramDraftStream } from "./draft-stream.js";
+import type { createInstantProgressStart } from "./instant-progress-start.js";
 import type { LaneDeliveryStateTracker } from "./lane-delivery-state.js";
 import type {
   DraftLaneState,
@@ -146,6 +147,8 @@ export type TelegramProgressStateSlice = {
   verboseProgressActive: () => Promise<boolean>;
   previewLifecycle: LivePreviewLifecycle<ReplyPayload, number>;
   progressCompositor: TelegramProgressCompositor;
+  /** Fork: the timer that shows the progress message once the run has started. */
+  instantProgress: ReturnType<typeof createInstantProgressStart>;
   commentaryProgressEnabled: boolean;
   progressPreambleEnabled: boolean | undefined;
 };

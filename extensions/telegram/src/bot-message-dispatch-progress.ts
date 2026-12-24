@@ -23,6 +23,7 @@ import type {
   TelegramProgressStateSlice,
 } from "./bot-message-dispatch.types.js";
 import type { TelegramDraftStream } from "./draft-stream.js";
+import { createInstantProgressStart, INSTANT_PROGRESS_LABEL } from "./instant-progress-start.js";
 import type { DraftLaneState } from "./lane-delivery-text-deliverer.js";
 import { hasTelegramNetworkErrorCode, TelegramRequestNotStartedError } from "./network-errors.js";
 import { renderTelegramProgressDraftPreview } from "./progress-draft-preview.js";
@@ -69,6 +70,17 @@ export function createProgressState(
   draftState: TelegramProgressDraftState,
   getTurn: () => Turn,
 ): TelegramProgressStateSlice {
+  // Fork: a configured label is kept; only the default one gives way to "Thinking…".
+  const progressLabels = config.telegramCfg.streaming?.progress;
+  const defaultLabel = progressLabels?.label === undefined && progressLabels?.labels === undefined;
+  const instantProgress = createInstantProgressStart(async () => {
+    const turn = getTurn();
+    await enqueueDraftEvent(turn, async () => {
+      if (!turn.progressCompositor.hasStarted && (await canPushToolProgress(turn))) {
+        await turn.progressCompositor.start();
+      }
+    });
+  });
   const progressCompositor = createChannelProgressDraftCompositor({
     preparedItems: true,
     showWorkStatus: true,
@@ -87,13 +99,14 @@ export function createProgressState(
     shouldStartNow: (line) =>
       typeof line === "object" && line.kind !== "operation-status" && Boolean(line.toolName),
     update: async (streamText, options) => {
-      if (
+      const bare =
         config.streamMode === "progress" &&
         !options.snapshot.statusHeadline &&
         options.snapshot.lines.length === 0 &&
-        !options.snapshot.plan?.length &&
-        (await getTurn().verboseProgressActive())
-      ) {
+        !options.snapshot.plan?.length;
+      // Fork: nothing has been reported yet, so the message shows only that the run started.
+      const drawsStart = instantProgress.drawsStart(bare);
+      if (bare && (await getTurn().verboseProgressActive())) {
         return false;
       }
       await prepareAnswerLaneForToolProgress(getTurn());
@@ -101,17 +114,22 @@ export function createProgressState(
       draftState.answerLane.hasStreamedMessage = true;
       draftState.answerLane.finalized = false;
       draftState.answerLane.stream?.updatePreview(
-        renderTelegramProgressDraftPreview(options.snapshot, {
-          toolProgress: progressCompositor.previewToolProgressEnabled,
-          richMessages: config.richMessages,
-          maxLines: resolveChannelProgressDraftMaxLines(config.telegramCfg),
-          maxLineChars: resolveChannelProgressDraftMaxLineChars(config.telegramCfg),
-        }),
+        renderTelegramProgressDraftPreview(
+          drawsStart && defaultLabel
+            ? { ...options.snapshot, label: INSTANT_PROGRESS_LABEL }
+            : options.snapshot,
+          {
+            toolProgress: progressCompositor.previewToolProgressEnabled,
+            richMessages: config.richMessages,
+            maxLines: resolveChannelProgressDraftMaxLines(config.telegramCfg),
+            maxLineChars: resolveChannelProgressDraftMaxLineChars(config.telegramCfg),
+          },
+        ),
       );
       if (options.flush) {
         await draftState.answerLane.stream?.flush();
       }
-      return undefined;
+      return drawsStart ? false : undefined;
     },
     deleteCurrent: async () => await retireAnswerLane(getTurn(), "clear"),
   });
@@ -144,6 +162,7 @@ export function createProgressState(
   return {
     verboseProgressActive: async () => false,
     progressCompositor,
+    instantProgress,
     previewLifecycle,
     commentaryProgressEnabled: progressCompositor.commentaryProgressEnabled,
     progressPreambleEnabled:

@@ -345,6 +345,7 @@ const dispatchTelegramMessageInner = async (
       if (!visible) {
         return;
       }
+      turn.instantProgress.cancel();
       turn.progressCompositor.cancel();
       await turn.draftEventQueue;
       if (!signal?.aborted) {
@@ -412,6 +413,7 @@ const dispatchTelegramMessageInner = async (
     }
   } finally {
     // Stop producers before draining drafts, finalizing accepted text, and cleaning previews.
+    turn.instantProgress.cancel();
     turn.progressCompositor.cancel();
     await turn.draftEventQueue;
     try {

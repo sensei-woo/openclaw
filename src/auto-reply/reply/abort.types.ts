@@ -24,7 +24,11 @@ export type AbortReplyOutcome = {
   failedSubagents?: number;
 };
 
-export type FastAbortResult = AbortReplyOutcome & { handled: boolean };
+export type FastAbortResult = AbortReplyOutcome & {
+  handled: boolean;
+  /** Fork: the stopped run's own requester (requesterPrincipalKey), for the Continue button. */
+  startedBy?: string;
+};
 
 export type FastAbortResolver = (params: FastAbortRequestParams) => Promise<FastAbortResult>;
 

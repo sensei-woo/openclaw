@@ -490,6 +490,9 @@ export const buildTelegramMessageContext = async ({
   if (options?.cancelledQueuedCount) {
     ctxPayload.CommandCancelledQueuedCount = options.cancelledQueuedCount;
   }
+  if (options?.stopRunOnly) {
+    ctxPayload.StopRunOnly = true;
+  }
   if (options?.directUserMessage && ctxPayload.InboundEventKind === "user_request") {
     const { markDirectChannelUserMessage } =
       await import("openclaw/plugin-sdk/session-transcript-runtime");
