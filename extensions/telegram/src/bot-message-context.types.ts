@@ -44,6 +44,8 @@ export type TelegramMessageContextOptions = {
   preparedCommandSource?: ChannelCommandSource;
   forceWasMentioned?: boolean;
   messageIdOverride?: string;
+  /** Fork: messageIdOverride is a button press or poll answer, not one of the chat's messages. */
+  messageIdIsEvent?: boolean;
   receivedAtMs?: number;
   ingressBuffer?: "inbound-debounce" | "text-batch";
   promptContextMinTimestampMs?: number;

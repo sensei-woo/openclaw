@@ -88,6 +88,8 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
   cleared, so a refused tap leaves it for someone allowed. The progress message is deleted with its
   button when the reply arrives; one that stays after a failed turn keeps a harmless button
   ("Nothing was running"). No config key. When it appears and who may use it: next section.
+  A press carries `MessageSidIsEvent`: its id is not in message order, so the Stop's place in the
+  chat is kept by time only (as an id it made CISCO skip every later message, 2026-12-23).
 - **Activation notice and catch-up** (`extensions/telegram/src/activation-notice.ts`,
   `channels.telegram.activationNotice {enabled, maxMessages, maxAgeHours}`, same shape as
   Discord's). Stock Telegram already obeys `/activation`; it only never told the group. A change

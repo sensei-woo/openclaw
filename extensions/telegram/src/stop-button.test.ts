@@ -68,6 +68,8 @@ async function tap(senderId: number) {
 it("is a plain /stop for someone who may use /stop", async () => {
   const [ctx] = await tap(OWNER);
   expect(ctx).toMatchObject({ CommandBody: "/stop", CommandAuthorized: true });
+  // Its id is the press's, not a message's: the Stop must not be placed in the chat by it.
+  expect(ctx).toMatchObject({ MessageSidIsEvent: true, Timestamp: expect.any(Number) });
   expect(ctx).not.toHaveProperty("StopRunOnly");
   expect(checkStop).not.toHaveBeenCalled();
 });

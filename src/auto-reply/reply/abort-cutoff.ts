@@ -18,7 +18,11 @@ function buildAbortCutoff(
 
 export function resolveAbortCutoffFromContext(ctx: MsgContext): AbortCutoff | undefined {
   return buildAbortCutoff(
-    normalizeOptionalString(ctx.MessageSidFull) ?? normalizeOptionalString(ctx.MessageSid),
+    // Fork: a button press's id is far above every message id, so as a cutoff it silenced the chat
+    // for good, and as an incoming id it compared at random (2026-12-23).
+    ctx.MessageSidIsEvent
+      ? undefined
+      : (normalizeOptionalString(ctx.MessageSidFull) ?? normalizeOptionalString(ctx.MessageSid)),
     ctx.Timestamp,
   );
 }

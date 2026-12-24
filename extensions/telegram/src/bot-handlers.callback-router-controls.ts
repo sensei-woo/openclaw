@@ -414,6 +414,7 @@ export async function handleTelegramInteractiveCallback(params: {
           isolateSpooledReplaySettlement: true,
           forceWasMentioned: true,
           messageIdOverride: callback.id,
+          messageIdIsEvent: true,
           channelIngressResolvers: [channelIngress],
         },
         spooledReplayAbortSignal: participant?.abortSignal,
@@ -567,6 +568,7 @@ export async function handleTelegramInteractiveCallback(params: {
     options: {
       forceWasMentioned: true,
       messageIdOverride: callback.id,
+      messageIdIsEvent: true,
       channelIngressResolvers: [channelIngress],
     },
   });

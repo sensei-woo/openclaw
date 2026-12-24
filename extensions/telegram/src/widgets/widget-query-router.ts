@@ -183,6 +183,7 @@ export function createTelegramWidgetQueryRouter({
         threadSpec: eventAuthContext.threadSpec,
         forceWasMentioned: true,
         messageIdOverride: query.id,
+        messageIdIsEvent: true,
         channelIngressResolvers: [authorized],
       },
     });

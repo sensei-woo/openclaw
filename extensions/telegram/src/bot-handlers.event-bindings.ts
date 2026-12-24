@@ -458,6 +458,7 @@ export function createTelegramEventBindings({
               typeof ctx.update.update_id === "number"
                 ? String(ctx.update.update_id)
                 : `poll:${pollId}:${user.id}:${optionIds.join("-")}`,
+            messageIdIsEvent: true,
           },
         });
         recordTelegramMessageProcessingResult(result);

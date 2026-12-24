@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { shouldSkipMessageByAbortCutoff } from "./abort-cutoff.js";
+import { resolveAbortCutoffFromContext, shouldSkipMessageByAbortCutoff } from "./abort-cutoff.js";
 import { getAbortMemory, isAbortRequestText } from "./abort-primitives.js";
 
 export function registerAbortDetectionCases(
@@ -90,6 +90,25 @@ export function registerAbortDetectionCases(
         messageSid: "201",
       }),
     ).toBe(false);
+  });
+
+  it("places a button press by its time, whichever side of the Stop it is on", () => {
+    const at = (MessageSid: string, Timestamp: number, MessageSidIsEvent?: boolean) =>
+      resolveAbortCutoffFromContext({ MessageSid, Timestamp, MessageSidIsEvent });
+    const skips = (cutoff: ReturnType<typeof at>, incoming: ReturnType<typeof at>) =>
+      shouldSkipMessageByAbortCutoff({
+        cutoffMessageSid: cutoff?.messageSid,
+        cutoffTimestamp: cutoff?.timestamp,
+        messageSid: incoming?.messageSid,
+        timestamp: incoming?.timestamp,
+      });
+    const stopPress = at("317093238396409026", 5000, true);
+    // The message after a pressed Stop is answered; one queued before it is not.
+    expect(skips(stopPress, at("61", 6000))).toBe(false);
+    expect(skips(stopPress, at("59", 4000))).toBe(true);
+    // So is a pressed Continue, whose id may be below the Stop's.
+    expect(skips(stopPress, at("217093238396409026", 7000, true))).toBe(false);
+    expect(skips(at("63", 5000), at("12", 6000, true))).toBe(false);
   });
 
   it("falls back to timestamp cutoff when message IDs are unavailable", () => {

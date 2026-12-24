@@ -387,6 +387,11 @@ export type MsgContext = Partial<CanonicalInboundText> & {
    */
   StopRunOnly?: boolean;
   /**
+   * Fork: MessageSid names an event (a Telegram button press), whose ids are not in the order of the
+   * chat's messages. Stop then marks its place in the chat by time alone (abort-cutoff.ts).
+   */
+  MessageSidIsEvent?: boolean;
+  /**
    * Internal flag: command handling prepared trailing prompt text for ACP dispatch.
    * Used for `/new <prompt>` and `/reset <prompt>` on ACP-bound sessions.
    */

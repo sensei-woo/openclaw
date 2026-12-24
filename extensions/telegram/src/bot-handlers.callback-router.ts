@@ -674,6 +674,7 @@ export function createTelegramCallbackRouter({
               threadSpec,
               forceWasMentioned: true,
               messageIdOverride: callback.id,
+              messageIdIsEvent: true,
               channelIngressResolvers: [senderIngress],
             },
           });
@@ -754,6 +755,7 @@ export function createTelegramCallbackRouter({
           ...(stopAccess === "run-only" ? { stopRunOnly: true } : {}),
           forceWasMentioned: true,
           messageIdOverride: callback.id,
+          messageIdIsEvent: true,
           channelIngressResolvers: [senderIngress],
         },
       });

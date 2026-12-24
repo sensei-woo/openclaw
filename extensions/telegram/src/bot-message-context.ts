@@ -490,6 +490,9 @@ export const buildTelegramMessageContext = async ({
   if (options?.cancelledQueuedCount) {
     ctxPayload.CommandCancelledQueuedCount = options.cancelledQueuedCount;
   }
+  if (options?.messageIdIsEvent) {
+    ctxPayload.MessageSidIsEvent = true;
+  }
   if (options?.stopRunOnly) {
     ctxPayload.StopRunOnly = true;
   }
