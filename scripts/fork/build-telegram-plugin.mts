@@ -86,7 +86,7 @@ async function buildRuntime() {
     throw new Error(`Telegram imports SDK paths core does not export: ${missing.join(", ")}`);
   }
   await preparePackageRuntimeAssets(plan);
-  return plan;
+  return { ...plan, dependencies };
 }
 
 fs.mkdirSync(outDir, { recursive: true });
@@ -132,6 +132,13 @@ fs.cpSync(plan.outDir, packageOut, { recursive: true });
 for (const file of ["README.md", "openclaw.plugin.json", "package.json"]) {
   fs.copyFileSync(path.join(metadataDir, file), path.join(packageOut, file));
 }
+// Name only what is still imported; a loader checks that every declared dependency is installed.
+const packageJsonPath = path.join(packageOut, "package.json");
+const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
+fs.writeFileSync(
+  packageJsonPath,
+  `${JSON.stringify({ ...packageJson, dependencies: plan.dependencies }, null, 2)}\n`,
+);
 for (const icon of ["activity.svg", "icon.png"]) {
   fs.copyFileSync(path.join(packageDir, "assets", icon), path.join(packageOut, "assets", icon));
 }
