@@ -5,10 +5,21 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { makeTelegramConfig } from "./bot.config.test-support.js";
 import { telegramBotInfoForTest } from "./bot.create-telegram-bot.test-support.js";
 import { createTelegramCallbackContext } from "./bot.test-helpers.js";
-import { buildTelegramStopButtonMarkup, precheckTelegramStopPress } from "./stop-button.js";
+import {
+  buildTelegramStopButtonMarkup,
+  buildTelegramStopButtonRow,
+  precheckTelegramStopPress,
+  withoutTelegramStopButtonRow,
+} from "./stop-button.js";
 
-const { editMessageReplyMarkupSpy, getLoadConfigMock, getOnHandler, replySpy, sendMessageSpy } =
-  await import("./bot.create-telegram-bot.test-harness.js");
+const {
+  editMessageReplyMarkupSpy,
+  editMessageTextSpy,
+  getLoadConfigMock,
+  getOnHandler,
+  replySpy,
+  sendMessageSpy,
+} = await import("./bot.create-telegram-bot.test-harness.js");
 const { createTelegramBotCore } = await import("./bot-core.js");
 
 const KEY = Symbol.for("openclaw.abortContinue");
@@ -40,6 +51,7 @@ beforeEach(async ({ onTestFinished }) => {
   replySpy.mockClear();
   sendMessageSpy.mockClear();
   editMessageReplyMarkupSpy.mockClear();
+  editMessageTextSpy.mockClear();
   globals[KEY] = { version: 1, parseValue: () => undefined, checkPress: vi.fn(), checkStop };
   getLoadConfigMock().mockReturnValue(cfg);
 });
@@ -47,7 +59,7 @@ afterEach(() => {
   globals[KEY] = realCore;
 });
 
-async function tap(senderId: number) {
+async function tap(senderId: number, inMessage = false) {
   await createTelegramBotCore({
     buildContext: buildChannelInboundEventContext,
     token: "tok",
@@ -59,7 +71,15 @@ async function tap(senderId: number) {
       id: `stop-${senderId}`,
       data: markup.inline_keyboard[0]![0]!.callback_data,
       from: { id: senderId, first_name: "Member" },
-      message: { chat, reply_markup: markup },
+      message: inMessage
+        ? {
+            chat,
+            text: undefined,
+            rich_message: {
+              blocks: [{ type: "paragraph", text: "Thinking…" }, buildTelegramStopButtonRow()],
+            },
+          }
+        : { chat, reply_markup: markup },
     }),
   );
   return replySpy.mock.calls.map(([ctx]) => ctx);
@@ -72,6 +92,37 @@ it("is a plain /stop for someone who may use /stop", async () => {
   expect(ctx).toMatchObject({ MessageSidIsEvent: true, Timestamp: expect.any(Number) });
   expect(ctx).not.toHaveProperty("StopRunOnly");
   expect(checkStop).not.toHaveBeenCalled();
+});
+
+it("is the same press from the row inside the message, which stays as it is", async () => {
+  const [owner] = await tap(OWNER, true);
+  expect(owner).toMatchObject({ CommandBody: "/stop", CommandAuthorized: true });
+  replySpy.mockClear();
+  const [starter] = await tap(STARTER, true);
+  expect(starter).toMatchObject({ CommandBody: "/stop", StopRunOnly: true });
+  replySpy.mockClear();
+  expect(await tap(OUTSIDER, true)).toEqual([]);
+  expect(editMessageTextSpy).not.toHaveBeenCalled();
+  expect(editMessageReplyMarkupSpy).not.toHaveBeenCalled();
+});
+
+it("shows only the octagon, in no colour", () => {
+  const button = { text: "🛑", callback_data: expect.any(String) };
+  expect(buildTelegramStopButtonMarkup()).toStrictEqual({ inline_keyboard: [[button]] });
+  expect(buildTelegramStopButtonRow()).toStrictEqual({
+    type: "buttons",
+    buttons: [button],
+    align: "left",
+  });
+});
+
+it("stays out of the chat history, unlike other button rows", () => {
+  const text = { type: "paragraph", text: "Thinking…" };
+  const other = { type: "buttons", buttons: [{ text: "Approve", callback_data: "approve" }] };
+  const message = (blocks: object[]) => ({ message_id: 1, rich_message: { blocks } }) as never;
+  expect(
+    withoutTelegramStopButtonRow(message([text, other, buildTelegramStopButtonRow()])),
+  ).toEqual(message([text, other]));
 });
 
 it("passes the run's starter on, limited to that run and without command access", async () => {

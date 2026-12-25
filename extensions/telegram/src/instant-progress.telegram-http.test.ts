@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ReplyResolverOptions } from "./bot-message-dispatch.telegram-http.test-support.js";
 import { createTelegramDispatchHttpFixture } from "./bot-message-dispatch.telegram-http.test-support.js";
 import { INSTANT_PROGRESS_DELAY_MS } from "./instant-progress-start.js";
-import { buildTelegramStopButtonMarkup } from "./stop-button.js";
+import { buildTelegramStopButtonMarkup, buildTelegramStopButtonRow } from "./stop-button.js";
 
 describe("Telegram progress at the start of a run", () => {
   const http = createTelegramDispatchHttpFixture();
@@ -39,6 +39,34 @@ describe("Telegram progress at the start of a run", () => {
       { finalReply: { text: "Done." } },
     );
     expect(http.texts()).toEqual(["Done."]);
+  });
+
+  it("keeps Stop inside the message with richButtons, on the first send and on edits", async () => {
+    const lastBlock = (call: { fields: Record<string, unknown> }) =>
+      (call.fields.rich_message as { blocks: unknown[] }).blocks.at(-1);
+    await dispatch(
+      async (options) => {
+        await options.onRunProgressStart?.();
+        await wait(INSTANT_PROGRESS_DELAY_MS);
+        await http.waitForMethod("sendRichMessage");
+        await http.emitToolStart(options, { name: "exec", phase: "start", toolCallId: "t1" });
+        await wait(2_000);
+        await http.waitForMethod("editMessageText");
+        const calls = [...http.callsFor("sendRichMessage"), ...http.callsFor("editMessageText")];
+        expect(calls.length).toBeGreaterThan(1);
+        for (const call of calls) {
+          expect(lastBlock(call)).toEqual(buildTelegramStopButtonRow());
+          expect(call.fields).not.toHaveProperty("reply_markup");
+        }
+      },
+      {
+        telegramCfg: { richMessages: true, richButtons: true },
+        finalReply: { text: "Done." },
+      },
+    );
+    expect(http.texts()).toHaveLength(1);
+    expect(http.texts()[0]).toContain("Done.");
+    expect(http.texts()[0]).not.toContain("🛑");
   });
 
   it("stops saying Thinking… at the first tool even when tools are not listed", async () => {

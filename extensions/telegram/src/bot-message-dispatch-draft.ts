@@ -20,7 +20,11 @@ import { splitTelegramReasoningText } from "./reasoning-lane-coordinator.js";
 import { buildTelegramRichMarkdownPlan, TELEGRAM_RICH_TEXT_LIMIT } from "./rich-message.js";
 import { reportTelegramProviderDelivery } from "./send-outbound.js";
 import { recordSentMessage } from "./sent-message-cache.js";
-import { buildTelegramStopButtonMarkup } from "./stop-button.js";
+import {
+  buildTelegramStopButtonMarkup,
+  buildTelegramStopButtonRow,
+  withoutTelegramStopButtonRow,
+} from "./stop-button.js";
 import { TELEGRAM_TEXT_CHUNK_LIMIT } from "./text-chunk-limit.js";
 
 const draftLogger = createSubsystemLogger("telegram/draft-stream");
@@ -96,7 +100,10 @@ export function createDraftState(params: TurnConfig): TelegramDraftStateSlice {
       // may use it and what it stops are /stop's. Progress mode only: there the draft is never
       // the answer (it is deleted when the reply arrives), in other modes it becomes the answer.
       ...(params.streamMode === "progress" && laneName === "answer"
-        ? { replyMarkup: buildTelegramStopButtonMarkup() }
+        ? {
+            replyMarkup: buildTelegramStopButtonMarkup(),
+            ...(params.richButtons ? { richButtonRow: buildTelegramStopButtonRow() } : {}),
+          }
         : {}),
       onRetainedPage: (page) => {
         lanes[laneName].retainedPromptContextPages.push({
@@ -129,7 +136,7 @@ export function createDraftState(params: TurnConfig): TelegramDraftStateSlice {
             ...(params.telegramCfg.name !== undefined ? { name: params.telegramCfg.name } : {}),
           },
           chatId: params.context.chatId,
-          message,
+          message: withoutTelegramStopButtonRow(message),
           messageId: message.message_id,
           ...(params.context.threadSpec.id !== undefined
             ? { messageThreadId: params.context.threadSpec.id }
