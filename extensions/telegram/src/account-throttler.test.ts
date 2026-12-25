@@ -8,10 +8,13 @@ import {
   releaseAccountThrottler,
   runAuthorizedTelegramRequest,
   runReplaceableTelegramRequest,
+  runStatusReactionTelegramRequest,
   TelegramPreviewTurn,
 } from "./account-throttler.js";
 import { asTelegramClientFetch } from "./client-fetch.js";
+import { createTelegramDraftStream } from "./draft-stream.js";
 import { resetTelegramAccountThrottlersForTest } from "./runtime.test-support.js";
+import { buildTelegramStopButtonMarkup } from "./stop-button.js";
 
 type TelegramTransform = ReturnType<typeof getOrCreateAccountThrottler>["transformer"];
 type TelegramPreviousCall = Parameters<TelegramTransform>[0];
@@ -297,6 +300,98 @@ it("skips previews once the group budget is down to the reply reserve", async ()
   await tick(1_000);
   await expect(reply).resolves.toBe(true);
   expect(sent.at(-1)).toMatchObject({ method: "sendMessage", text: "final answer" });
+});
+
+// Fork: the calls of two short turns, one of them stopped, as they were made in a live group.
+function busyMinute(api: Api, work: Promise<unknown>[]) {
+  const at = (ms: number, call: () => Promise<unknown>) => setTimeout(() => work.push(call()), ms);
+  const status = (ms: number, message: number) =>
+    at(ms, () =>
+      runStatusReactionTelegramRequest(() =>
+        api.setMessageReaction(-100123, message, [{ type: "emoji", emoji: "👀" }]),
+      ),
+    );
+  const read = (ms: number) => at(ms, () => api.getChat(-100123));
+  const send = (ms: number, text: string) => at(ms, () => api.sendMessage(-100123, text));
+  for (const ms of [500, 1_500, 7_500, 8_000, 22_500, 23_000]) {
+    read(ms);
+  }
+  for (const ms of [2_300, 3_000, 9_900, 13_900]) {
+    status(ms, 68);
+  }
+  send(4_100, "Thinking…");
+  at(8_900, () => api.editMessageText(-100123, 69, "Thinking…"));
+  send(11_100, "Agent was aborted.");
+  at(12_300, () => api.deleteMessage(-100123, 69));
+  for (const ms of [23_900, 24_900, 27_400, 29_000]) {
+    status(ms, 71);
+  }
+  send(26_600, "pong");
+}
+
+it("shows the message with Stop at once in a group that was just busy", async () => {
+  vi.useFakeTimers();
+  const { api, sent } = floodApi("busy-stop", ({ method }) =>
+    method.startsWith("send") ? undefined : response(success),
+  );
+  const work: Promise<unknown>[] = [];
+  busyMinute(api, work);
+  await tick(53_000);
+  // The next message's own emoji is already waiting when its run starts.
+  work.push(
+    runStatusReactionTelegramRequest(() =>
+      api.setMessageReaction(-100123, 73, [{ type: "emoji", emoji: "👀" }]),
+    ),
+  );
+  const stream = createTelegramDraftStream({
+    api,
+    chatId: -100123,
+    replyMarkup: buildTelegramStopButtonMarkup(),
+  });
+  finishClock(180_000, async () => {
+    await stream.stop();
+    await Promise.all(work);
+  });
+  await tick(1_000);
+  stream.update("Thinking on it");
+  await tick(2_000);
+  expect(sent.filter(({ text }) => text === "Thinking on it")).toHaveLength(1);
+  const answer = api.sendMessage(-100123, "final answer");
+  await tick(1_500);
+  await expect(answer).resolves.toBeTruthy();
+  await tick(70_000);
+  // Waiting emojis still arrive, and the group never gets more than Telegram allows.
+  expect(sent.filter(({ method }) => method === "setMessageReaction")).toHaveLength(9);
+  expect(busiestMinute(sent.filter((c) => c.method !== "getChat").map((c) => c.at))).toBeLessThan(
+    21,
+  );
+});
+
+it("leaves the last group calls to the answer, even from the message with Stop", async () => {
+  vi.useFakeTimers();
+  const { api, sent } = floodApi("full-stop", ({ method }) =>
+    method.startsWith("send") ? undefined : response(success),
+  );
+  const edits = Array.from({ length: 18 }, (_, i) =>
+    api.editMessageText(-100123, 1, `progress ${i}`),
+  );
+  await tick(19_000);
+  await Promise.all(edits);
+  const stream = createTelegramDraftStream({
+    api,
+    chatId: -100123,
+    replyMarkup: buildTelegramStopButtonMarkup(),
+  });
+  finishClock(180_000, () => stream.stop());
+  stream.update("Thinking on it");
+  await tick(2_000);
+  expect(sent).toHaveLength(18);
+  const answer = api.sendMessage(-100123, "final answer");
+  await tick(1_500);
+  await expect(answer).resolves.toBeTruthy();
+  // The button is late, not lost: it is posted as soon as the minute has room.
+  await tick(60_000);
+  expect(sent.filter(({ text }) => text === "Thinking on it")).toHaveLength(1);
 });
 
 it("takes turns between topics for group previews at one every four seconds", async () => {

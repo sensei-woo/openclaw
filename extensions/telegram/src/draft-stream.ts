@@ -1,5 +1,5 @@
 import type { Bot } from "grammy";
-import type { Message } from "grammy/types";
+import type { InputRichBlockButtons, Message } from "grammy/types";
 import {
   createFinalizableDraftStreamControlsForState,
   takeMessageIdAfterStop,
@@ -98,6 +98,8 @@ export function createTelegramDraftStream(params: {
   warn?: (message: string) => void;
   /** Fork: an inline keyboard carried by the preview message and its edits (the Stop button). */
   replyMarkup?: unknown;
+  /** Fork: the same buttons as a row inside the message, used instead of replyMarkup on rich sends. */
+  richButtonRow?: InputRichBlockButtons;
 }) {
   const richMessages = params.richMessages === true;
   const transportLimit = richMessages ? TELEGRAM_RICH_TEXT_LIMIT : TELEGRAM_TEXT_CHUNK_LIMIT;
@@ -217,7 +219,13 @@ export function createTelegramDraftStream(params: {
     runAuthorizedTelegramRequest(assertCurrent, () =>
       streamState.final
         ? run()
-        : runReplaceableTelegramRequest(run, threadParams ?? {}, previewTurn),
+        : runReplaceableTelegramRequest(
+            run,
+            threadParams ?? {},
+            previewTurn,
+            // Fork: until it is up, nobody can press Stop.
+            params.replyMarkup !== undefined && streamMessageId === undefined,
+          ),
     );
   const scheduleProviderMessageObservation = (message: Message | undefined) => {
     if (!message) {
@@ -272,6 +280,7 @@ export function createTelegramDraftStream(params: {
         linkPreviewParams,
         warn: params.warn,
         replyMarkup: params.replyMarkup,
+        richButtonRow: params.richButtonRow,
         request: (send) => previewRequest(assertPlatformSendAuthorized, send),
       });
       streamMessageSnapshot = acceptedSnapshot;
@@ -290,6 +299,7 @@ export function createTelegramDraftStream(params: {
           linkPreviewParams,
           warn: params.warn,
           replyMarkup: params.replyMarkup,
+          richButtonRow: params.richButtonRow,
           assertCurrentSend: () => {
             if (streamState.stopped) {
               throw new TelegramRequestNotStartedError("Telegram preview stopped");

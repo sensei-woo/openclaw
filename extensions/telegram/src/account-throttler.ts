@@ -59,10 +59,12 @@ export class TelegramPreviewTurn {
 type TelegramPreviewScope = {
   lane: string | undefined;
   turn: TelegramPreviewTurn | undefined;
+  opening: boolean;
   dispatched: boolean;
 };
 type TelegramRequestScope = {
   replaceable?: true;
+  statusReaction?: true;
   preview?: TelegramPreviewScope;
   assertCurrent?: () => void;
 };
@@ -70,6 +72,8 @@ type GroupPreviewRequest = {
   lane: string;
   turn: TelegramPreviewTurn | undefined;
   followUp: boolean;
+  /** Fork: the message that brings the Stop button (draft-stream.ts). */
+  opening: boolean;
 };
 type GroupPreviewWaiter = {
   expiresAtMs: number;
@@ -83,15 +87,31 @@ export function runReplaceableTelegramRequest<T>(
   run: () => Promise<T>,
   thread?: Pick<TelegramApiPayload, "direct_messages_topic_id" | "message_thread_id">,
   turn?: TelegramPreviewTurn,
+  opening = false,
 ): Promise<T> {
   return requestScopes.run(
     {
       ...requestScopes.getStore(),
       replaceable: true,
-      preview: { lane: thread ? resolveForumLaneKey(thread) : undefined, turn, dispatched: false },
+      preview: {
+        lane: thread ? resolveForumLaneKey(thread) : undefined,
+        turn,
+        opening,
+        dispatched: false,
+      },
     },
     run,
   );
+}
+
+/**
+ * Fork: runs the emoji a message wears while its turn works. One turn sets four or five of them,
+ * each spending the group's shared budget, so two quick turns left none for the next run's
+ * progress message and its Stop button. They get a small share and wait in their own message's
+ * lane. Delete when upstream stops counting them with messages.
+ */
+export function runStatusReactionTelegramRequest<T>(run: () => Promise<T>): Promise<T> {
+  return requestScopes.run({ ...requestScopes.getStore(), statusReaction: true }, run);
 }
 
 /**
@@ -275,6 +295,7 @@ type QueuedApiRequest<T> = {
   run: () => Promise<T>;
   skip: ((waitMs: number, reason: string) => T) | undefined;
   preview: GroupPreviewRequest | undefined;
+  statusReaction: boolean;
   resolve: (value: T) => void;
   reject: (err: unknown) => void;
 };
@@ -285,6 +306,10 @@ type QueuedApiRequest<T> = {
 // refill boundary, which Telegram answers with a whole-bot 429.
 const TELEGRAM_GROUP_CALLS_PER_WINDOW = 20;
 const TELEGRAM_GROUP_PREVIEW_CALLS_PER_WINDOW = 15;
+// Fork: the message with the Stop button may use what later previews may not, except the last
+// two calls, which stay with the answer. Status emojis get a share of the same 20.
+const TELEGRAM_GROUP_STATUS_REACTION_CALLS_PER_WINDOW = 6;
+const TELEGRAM_GROUP_OPENING_PREVIEW_CALLS_PER_WINDOW = 18;
 const TELEGRAM_GROUP_WINDOW_MS = 60_000;
 const TELEGRAM_GROUP_PREVIEW_INTERVAL_MS =
   TELEGRAM_GROUP_WINDOW_MS / TELEGRAM_GROUP_PREVIEW_CALLS_PER_WINDOW;
@@ -327,6 +352,7 @@ class GroupRequestScheduler {
   // Live iteration visits newly appended lanes before wrapping to the first lane.
   private laneCursor = this.lanes.entries();
   private readonly window = new RollingCallWindow();
+  private readonly statusReactions = new RollingCallWindow();
   private readonly previewWaiters = new Map<string, GroupPreviewWaiter>();
   private lastPreviewAtMs = Number.NEGATIVE_INFINITY;
   private readonly retirement = new AbortController();
@@ -429,12 +455,20 @@ class GroupRequestScheduler {
     }
   }
 
-  noteDispatched(preview: GroupPreviewRequest | undefined): () => void {
+  noteDispatched(preview: GroupPreviewRequest | undefined, statusReaction: boolean): () => void {
     if (preview) {
       this.dropPreviewWaiter(preview.lane);
       this.lastPreviewAtMs = Date.now();
     }
-    return this.window.record();
+    const settle = this.window.record();
+    if (!statusReaction) {
+      return settle;
+    }
+    const settleReaction = this.statusReactions.record();
+    return () => {
+      settle();
+      settleReaction();
+    };
   }
 
   enqueue<T>(
@@ -443,6 +477,7 @@ class GroupRequestScheduler {
     replaceable:
       | { preview: GroupPreviewRequest; skip: (waitMs: number, reason: string) => T }
       | undefined,
+    statusReaction = false,
   ): Promise<T> {
     if (this.retiredReason) {
       return Promise.reject(this.retiredReason);
@@ -467,6 +502,7 @@ class GroupRequestScheduler {
           : run,
         skip: replaceable?.skip,
         preview: replaceable?.preview,
+        statusReaction,
         resolve: resolve as (value: unknown) => void,
         reject,
       };
@@ -529,6 +565,9 @@ class GroupRequestScheduler {
   }
 
   private previewWaitMs(preview: GroupPreviewRequest, nowMs: number): number {
+    if (preview.opening) {
+      return this.window.waitMs(nowMs, TELEGRAM_GROUP_OPENING_PREVIEW_CALLS_PER_WINDOW);
+    }
     const budgetWaitMs = this.window.waitMs(nowMs, TELEGRAM_GROUP_PREVIEW_CALLS_PER_WINDOW);
     if (preview.followUp) {
       return budgetWaitMs;
@@ -612,7 +651,15 @@ class GroupRequestScheduler {
       }
       const waitMs =
         request.preview === undefined
-          ? this.window.waitMs(nowMs, TELEGRAM_GROUP_CALLS_PER_WINDOW)
+          ? Math.max(
+              this.window.waitMs(nowMs, TELEGRAM_GROUP_CALLS_PER_WINDOW),
+              request.statusReaction
+                ? this.statusReactions.waitMs(
+                    nowMs,
+                    TELEGRAM_GROUP_STATUS_REACTION_CALLS_PER_WINDOW,
+                  )
+                : 0,
+            )
           : this.previewWaitMs(request.preview, nowMs);
       if (waitMs <= 0 || request.skip) {
         queue.shift();
@@ -658,6 +705,17 @@ function readMessageDeliveryResult(
 function resolveGroupChatKey(payload: TelegramApiPayload): string | undefined {
   const chatId = parseStrictInteger(payload.chat_id);
   return chatId !== undefined && chatId < 0 ? String(chatId) : undefined;
+}
+
+/**
+ * The group whose budget a call spends. Fork: reading the chat (getChat, twice a turn) posts
+ * nothing there, so it leaves the budget to messages, edits and reactions.
+ */
+function resolveBudgetedGroupKey(
+  method: string,
+  payload: TelegramApiPayload | undefined,
+): string | undefined {
+  return payload && !method.startsWith("get") ? resolveGroupChatKey(payload) : undefined;
 }
 
 function resolveForumLaneKey(payload: TelegramApiPayload): string {
@@ -733,10 +791,13 @@ function createTelegramAccountThrottler(
     return scheduler;
   };
 
-  const scheduleRequest: (preview: GroupPreviewRequest | undefined) => ApiThrottlerTransformer =
-    (preview) => (prev, method, payload, signal) => {
+  const scheduleRequest: (
+    preview: GroupPreviewRequest | undefined,
+    statusReaction: boolean,
+  ) => ApiThrottlerTransformer =
+    (preview, statusReaction) => (prev, method, payload, signal) => {
       const apiPayload = readPayload(payload);
-      const groupChatKey = apiPayload ? resolveGroupChatKey(apiPayload) : undefined;
+      const groupChatKey = resolveBudgetedGroupKey(method, apiPayload);
       if (!apiPayload || !groupChatKey) {
         return baseThrottler(
           (queuedMethod, queuedPayload, queuedSignal) =>
@@ -775,6 +836,7 @@ function createTelegramAccountThrottler(
           preview,
           skip: (waitMs, reason) => skippedFloodResponse(waitMs, reason, true),
         },
+        statusReaction,
       );
     };
 
@@ -785,9 +847,10 @@ function createTelegramAccountThrottler(
     // Classify at the call site: queued work later runs in the drain's async context.
     const callerScope = requestScopes.getStore();
     const replaceable = method === "sendChatAction" || callerScope?.replaceable === true;
+    const statusReaction = callerScope?.statusReaction === true;
     const scope = replaceable ? { ...callerScope, replaceable: true as const } : callerScope;
     const apiPayload = readPayload(payload);
-    const groupChatKey = apiPayload ? resolveGroupChatKey(apiPayload) : undefined;
+    const groupChatKey = resolveBudgetedGroupKey(method, apiPayload);
     const budgetedScheduler =
       groupChatKey && method !== "sendChatAction" ? getScheduler(groupChatKey) : undefined;
     const preview =
@@ -796,6 +859,7 @@ function createTelegramAccountThrottler(
             lane: scope?.preview?.lane ?? resolveForumLaneKey(apiPayload),
             turn: scope?.preview?.turn,
             followUp: scope?.preview?.dispatched === true,
+            opening: scope?.preview?.opening === true,
           }
         : undefined;
     const network: TelegramApiCall = budgetedScheduler
@@ -803,7 +867,7 @@ function createTelegramAccountThrottler(
           if (scope?.preview) {
             scope.preview.dispatched = true;
           }
-          const settle = budgetedScheduler.noteDispatched(preview);
+          const settle = budgetedScheduler.noteDispatched(preview, statusReaction);
           try {
             return await prev(networkMethod, networkPayload, networkSignal);
           } finally {
@@ -817,10 +881,16 @@ function createTelegramAccountThrottler(
       floodGate,
       replaceable,
       (queuedMethod, queuedPayload, queuedSignal) =>
-        scheduleRequest(preview)(admitted, queuedMethod, queuedPayload, queuedSignal),
+        scheduleRequest(preview, statusReaction)(
+          admitted,
+          queuedMethod,
+          queuedPayload,
+          queuedSignal,
+        ),
     );
+    // A waiting status emoji is no reply: previews must not yield to it.
     const request =
-      replaceable || !groupChatKey
+      replaceable || statusReaction || !groupChatKey
         ? send(method, payload, signal)
         : getScheduler(groupChatKey).withPriority(() => send(method, payload, signal));
     return request.then((result) => {

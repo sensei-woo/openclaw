@@ -82,9 +82,13 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
 
 ## Discord-fork parity on Telegram (owner 2026-12-22: "the same type of stuff on Telegram")
 
-- **Stop button** (`extensions/telegram/src/stop-button.ts`): "⏹ Stop" on the live progress
-  message (progress streaming mode, answer lane only), kept on every draft edit. A tap is the
-  native `/stop` through the callback router; the tap is never claimed and the keyboard never
+- **Stop button** (`extensions/telegram/src/stop-button.ts`): 🛑 on the live progress
+  message (progress streaming mode, answer lane only), kept on every draft edit. No label and no
+  colour (owner 2026-12-25). With `richButtons` it is a left-aligned button row, the last block
+  inside the message. Without it, or when Telegram refuses the rich form and that send or edit goes
+  out as plain text, it is the same button as a keyboard under the message, whose width Telegram
+  sets. The row is left out of the recorded chat history. A tap is the
+  native `/stop` through the callback router; the tap is never claimed and the button never
   cleared, so a refused tap leaves it for someone allowed. The progress message is deleted with its
   button when the reply arrives; one that stays after a failed turn keeps a harmless button
   ("Nothing was running"). No config key. When it appears and who may use it: next section.
@@ -134,6 +138,15 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
   channel account, so its starter needs `/stop` access as before.
 - **Continue** after a button or fast `/stop` belongs to the stopped run's starter, not to whoever
   wrote last in the session.
+- **Busy groups** (`sensei/stop-button-busy-group`): Telegram allows a bot about 20 calls a minute
+  in one group, and `extensions/telegram/src/account-throttler.ts` holds back previews once 15 are
+  used. One turn makes 8 to 11 calls, four or five of them status emojis, so a second or third turn
+  in the same minute got no message and no Stop button until the minute had passed. Now status
+  emojis get 6 of the 20 and the rest wait; the message with the button may use 18; reading the chat
+  (`getChat`) no longer counts. The last two stay with the answer and the total is still 20, so a
+  group that is busier than that can still get the button late. Private chats have no such limit.
+- **After Continue** the resumed run shows the button like any other, and the person who started the
+  stopped run may stop it, also when an owner pressed Continue.
 - No config key: nothing to unset before a rollback.
 
 **Telegram needs progress mode for the button.** Set `channels.telegram.streaming.mode` to

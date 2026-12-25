@@ -7,7 +7,13 @@
 // is not claimed and the keyboard is not cleared: a refused tap must not take the button from
 // someone who may use it, and the progress message is deleted with its button when the reply
 // arrives. Delete when upstream ships its own.
+//
+// Look (owner 2026-12-25: no "big ugly stop button", "a pretty basic one that just has like the
+// octagon emoji"): 🛑 alone, in the app's neutral style, as the last row inside the progress
+// message. A message that goes out as plain text or HTML cannot hold a row, so it carries the same
+// button as a keyboard; draft-stream-message.ts picks per send and per edit.
 import type { Api } from "grammy";
+import type { InputRichBlockButtons, Message } from "grammy/types";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { sendTelegramPressRefusal } from "./abort-continue-press.js";
@@ -18,10 +24,30 @@ import { buildTelegramNativeCommandCallbackData } from "./native-command-callbac
 
 export const TELEGRAM_STOP_BUTTON_DATA = buildTelegramNativeCommandCallbackData("/stop");
 
+const STOP_BUTTON = { text: "🛑", callback_data: TELEGRAM_STOP_BUTTON_DATA };
+
 export function buildTelegramStopButtonMarkup() {
-  return {
-    inline_keyboard: [[{ text: "⏹ Stop", callback_data: TELEGRAM_STOP_BUTTON_DATA, style: "danger" }]],
-  };
+  return { inline_keyboard: [[{ ...STOP_BUTTON }]] };
+}
+
+export function buildTelegramStopButtonRow(): InputRichBlockButtons {
+  return { type: "buttons", buttons: [{ ...STOP_BUTTON }], align: "left" };
+}
+
+/** The sent message as the chat history should keep it: a lone 🛑 there reads as "stopped". */
+export function withoutTelegramStopButtonRow(message: Message): Message {
+  const rich = message.rich_message;
+  const isStopRow = (block: { type: string; buttons?: readonly object[] }) =>
+    block.type === "buttons" &&
+    block.buttons?.some(
+      (button) => "callback_data" in button && button.callback_data === TELEGRAM_STOP_BUTTON_DATA,
+    );
+  return rich?.blocks.some(isStopRow)
+    ? ({
+        ...message,
+        rich_message: { ...rich, blocks: rich.blocks.filter((block) => !isStopRow(block)) },
+      } as Message)
+    : message;
 }
 
 export function isTelegramStopButtonData(data: string | undefined): boolean {

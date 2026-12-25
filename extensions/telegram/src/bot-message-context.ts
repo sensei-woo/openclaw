@@ -18,6 +18,7 @@ import {
   resolveTelegramDmAllow,
 } from "./access-groups.js";
 import { resolveTelegramAccountOwnerAgentId } from "./account-owner.js";
+import { runStatusReactionTelegramRequest } from "./account-throttler.js";
 import { resolveDefaultTelegramAccountId, resolveTelegramAccountConfig } from "./accounts.js";
 import { withTelegramApiErrorLogging } from "./api-logging.js";
 import { normalizeAllowFrom, resolveTelegramEffectiveDmPolicy } from "./bot-access.js";
@@ -574,9 +575,11 @@ export const buildTelegramMessageContext = async ({
                 return;
               }
               await afterVoiceAck(() =>
-                bot.api.setMessageReaction(chatId, msg.message_id, [
-                  { type: "emoji", emoji: resolvedEmoji },
-                ]),
+                runStatusReactionTelegramRequest(() =>
+                  bot.api.setMessageReaction(chatId, msg.message_id, [
+                    { type: "emoji", emoji: resolvedEmoji },
+                  ]),
+                ),
               );
             },
           },
