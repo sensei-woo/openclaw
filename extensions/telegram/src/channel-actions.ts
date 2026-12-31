@@ -22,7 +22,11 @@ import {
   resolveTelegramPollActionGateState,
 } from "./accounts.js";
 import { TELEGRAM_MESSAGE_ACTION_MAP } from "./action-names.js";
-import { readTelegramEphemeralReceiver, readTelegramMessageEffectId } from "./action-params.js";
+import {
+  assertTelegramEphemeralSendSupported,
+  readTelegramEphemeralReceiver,
+  readTelegramMessageEffectId,
+} from "./action-params.js";
 import { isTelegramInlineButtonsEnabled } from "./inline-buttons.js";
 import { rejectTelegramNativeButtonParams } from "./native-button-params.js";
 
@@ -234,6 +238,13 @@ export const telegramMessageActions: ChannelMessageActionAdapter = {
     ) {
       return null;
     }
+    assertTelegramEphemeralSendSupported({
+      ephemeralReceiverUserId,
+      location: Boolean(payload.location),
+      mediaCount: payload.mediaUrls?.length ?? (payload.mediaUrl ? 1 : 0),
+      pin: Boolean(payload.delivery?.pin),
+      reaction: Boolean(asNonArrayRecord(payload.channelData?.telegram)?.reaction),
+    });
     const quoteText = readStringParam(ctx.params, "quoteText", { trim: false });
     const messageEffectId = readTelegramMessageEffectId(ctx.params, to);
     if (!quoteText && !messageEffectId && ephemeralReceiverUserId === undefined) {

@@ -402,7 +402,10 @@ export async function resolveTelegramInboundBody(params: {
               channelId: "telegram",
               accountId,
               conversationId: originatingTo,
-              messageId: typeof msg.message_id === "number" ? String(msg.message_id) : undefined,
+              messageId:
+                typeof msg.message_id === "number" && msg.message_id > 0
+                  ? String(msg.message_id)
+                  : undefined,
               senderId: senderId || undefined,
               senderName: buildSenderName(msg),
               senderUsername: senderUsername || undefined,

@@ -51,13 +51,38 @@ function toRichMessageButton(button: InlineButton): TelegramRichMessageButton {
  * on its line so CommonMark treats the island as an HTML block; the body is the
  * labels, which is what a plain-text fallback shows.
  */
-export function renderTelegramButtonRowIslands(rows: TelegramInlineButtons): string {
+export type TelegramButtonRowRenderState = {
+  /** Callback data already used by an earlier row of the same message. */
+  seen: Set<string>;
+  rows: number;
+};
+
+export function createTelegramButtonRowRenderState(): TelegramButtonRowRenderState {
+  return { seen: new Set(), rows: 0 };
+}
+
+export function renderTelegramButtonRowIslands(
+  rows: TelegramInlineButtons,
+  state: TelegramButtonRowRenderState = createTelegramButtonRowRenderState(),
+): string {
   const islands: string[] = [];
   for (const row of rows) {
     for (let start = 0; start < row.length; start += TELEGRAM_RICH_BUTTON_ROW_MAX) {
+      const rowIndex = state.rows++;
       const buttons = row
         .slice(start, start + TELEGRAM_RICH_BUTTON_ROW_MAX)
-        .map(toRichMessageButton);
+        .map(toRichMessageButton)
+        .map((button) => {
+          const data = button.callback_data;
+          if (!data) {
+            return button;
+          }
+          // A value an earlier row already uses gets this row's wrapper, so a press and its
+          // claim belong to one row. A value too long to wrap keeps its data and shares its claim.
+          const unique = state.seen.has(data) ? wrapTelegramRowCallbackData(data, rowIndex) : data;
+          state.seen.add(unique ?? data);
+          return unique && unique !== data ? { ...button, callback_data: unique } : button;
+        });
       if (buttons.length === 0) {
         continue;
       }
@@ -122,33 +147,80 @@ type PressedRow = {
   buttons: TelegramRichMessageButton[];
 };
 
-/** Find the rich-message button row (anywhere in the block tree) holding this callback data. */
-export function findTelegramRichButtonRow(
-  blocks: readonly unknown[] | undefined,
-  callbackData: string,
-): PressedRow | undefined {
-  const visit = (list: readonly unknown[], prefix: number[]): PressedRow | undefined => {
+/** Every button row of a rich message, anywhere in its block tree, in reading order. */
+export function listTelegramRichButtonRows(blocks: readonly unknown[] | undefined): PressedRow[] {
+  const rows: PressedRow[] = [];
+  const visit = (list: readonly unknown[], prefix: number[]) => {
     for (const [index, raw] of list.entries()) {
       const block = raw as RichBlockLike | null;
       if (!block || typeof block !== "object") {
         continue;
       }
       if (block.type === "buttons" && Array.isArray(block.buttons)) {
-        const buttons = block.buttons.filter(isRichMessageButton);
-        if (buttons.some((button) => button.callback_data === callbackData)) {
-          return { path: [...prefix, index], buttons };
-        }
+        rows.push({ path: [...prefix, index], buttons: block.buttons.filter(isRichMessageButton) });
       }
       if (Array.isArray(block.blocks)) {
-        const found = visit(block.blocks, [...prefix, index]);
-        if (found) {
-          return found;
-        }
+        visit(block.blocks, [...prefix, index]);
       }
     }
-    return undefined;
   };
-  return blocks ? visit(blocks, []) : undefined;
+  if (blocks) {
+    visit(blocks, []);
+  }
+  return rows;
+}
+
+/** The rich-message button row holding this callback data. */
+export function findTelegramRichButtonRow(
+  blocks: readonly unknown[] | undefined,
+  callbackData: string,
+): PressedRow | undefined {
+  return listTelegramRichButtonRows(blocks).find((row) =>
+    row.buttons.some((button) => button.callback_data === callbackData),
+  );
+}
+
+/** Callback data of a row's buttons: the row's identity for single-use claims. */
+export function telegramRichButtonRowCallbackData(row: PressedRow): string[] {
+  return row.buttons
+    .map((button) => button.callback_data)
+    .filter((data): data is string => typeof data === "string");
+}
+
+// Two rows of one message may carry the same agent value ("Skip" under every item). Telegram
+// reports only the pressed button's data, so a repeat in a later row gets this wrapper to keep
+// each row's identity; the router strips it before anything else reads the data.
+const TELEGRAM_ROW_CALLBACK_PREFIX = "tgr1:";
+const TELEGRAM_CALLBACK_DATA_LIMIT = 64;
+
+export function wrapTelegramRowCallbackData(data: string, row: number): string | undefined {
+  const wrapped = `${TELEGRAM_ROW_CALLBACK_PREFIX}${row}:${data}`;
+  return Buffer.byteLength(wrapped, "utf8") <= TELEGRAM_CALLBACK_DATA_LIMIT ? wrapped : undefined;
+}
+
+export function unwrapTelegramRowCallbackData(data: string): string {
+  if (!data.startsWith(TELEGRAM_ROW_CALLBACK_PREFIX)) {
+    return data;
+  }
+  const rest = data.slice(TELEGRAM_ROW_CALLBACK_PREFIX.length);
+  const separator = rest.indexOf(":");
+  return separator > 0 && /^\d+$/u.test(rest.slice(0, separator))
+    ? rest.slice(separator + 1)
+    : data;
+}
+
+/**
+ * The callback value a press carries: a row marker is read only off a row of the pressed rich
+ * message, so a keyboard button, or any other message, keeps its value exactly as sent.
+ */
+export function resolveTelegramPressedCallbackData(
+  callback: { data?: string; message?: { rich_message?: { blocks?: unknown[] } } },
+  value: string,
+): string {
+  return callback.data !== undefined &&
+    findTelegramRichButtonRow(callback.message?.rich_message?.blocks, callback.data)
+    ? unwrapTelegramRowCallbackData(value)
+    : value;
 }
 
 const PRESSED_MARK = "✓ ";
@@ -225,34 +297,34 @@ function canReuseBlocks(blocks: readonly unknown[]): boolean {
 }
 
 /**
- * The message's blocks with the pressed row greyed out, ready for
- * editMessageText/editEphemeralMessageText `rich_message.blocks`; undefined when
+ * The message's blocks with every consumed row greyed out (the pressed one marked), ready for
+ * editMessageText/editEphemeralMessageText `rich_message.blocks`. Drawn from the consumed rows,
+ * not only the tapped one: a second tap's snapshot may predate the first edit. Undefined when
  * the message cannot be re-sent as input blocks.
  */
-export function greyOutTelegramRichButtonRow(
+export function greyOutTelegramRichButtonRows(
   blocks: readonly unknown[],
-  row: PressedRow,
+  rows: readonly PressedRow[],
   callbackData: string,
 ): unknown[] | undefined {
   if (!canReuseBlocks(blocks)) {
     return undefined;
   }
   const copy = structuredClone(blocks) as RichBlockLike[];
-  let list: RichBlockLike[] = copy;
-  for (const [depth, index] of row.path.entries()) {
-    const block = list[index];
-    if (!block) {
-      return undefined;
-    }
-    if (depth === row.path.length - 1) {
-      block.buttons = row.buttons.map((button) => {
-        if (!button.callback_data) {
-          return button;
-        }
-        return greyButton(button, button.callback_data === callbackData);
-      });
-    } else {
-      list = (block.blocks as RichBlockLike[]) ?? [];
+  for (const row of rows) {
+    let list: RichBlockLike[] = copy;
+    for (const [depth, index] of row.path.entries()) {
+      const block = list[index];
+      if (!block) {
+        return undefined;
+      }
+      if (depth === row.path.length - 1) {
+        block.buttons = row.buttons.map((button) =>
+          button.callback_data ? greyButton(button, button.callback_data === callbackData) : button,
+        );
+      } else {
+        list = (block.blocks as RichBlockLike[]) ?? [];
+      }
     }
   }
   return copy;

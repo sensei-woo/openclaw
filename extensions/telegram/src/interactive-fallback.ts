@@ -25,7 +25,10 @@ import {
 } from "./button-types.js";
 import { escapeTelegramHtml, escapeTelegramHtmlAttr } from "./format-html.js";
 import { buildInlineKeyboard } from "./inline-keyboard.js";
-import { renderTelegramButtonRowIslands } from "./rich-button-rows.js";
+import {
+  createTelegramButtonRowRenderState,
+  renderTelegramButtonRowIslands,
+} from "./rich-button-rows.js";
 
 const TELEGRAM_CONTROL_ONLY_FALLBACK = "Choose an option.";
 /** ASCII punctuation, backslash-escaped so CommonMark reads it literally. */
@@ -171,6 +174,31 @@ export const applyTextToPayload = (payload: ReplyPayload, text: string): ReplyPa
       );
 
 /** Convert portable presentation into the one Telegram payload shape used by every send funnel. */
+/**
+ * richButtons: whether this payload's controls render as button rows inside the message.
+ * Every path that splits a reply into text and keyboard asks this, so a streamed preview,
+ * its finalization and a fresh send agree. Rows need text to sit under and no attachment:
+ * a media caption is HTML and has no rows, so its controls stay in the keyboard.
+ */
+export function telegramPresentationRowsInMessage(
+  payload: ReplyPayload,
+  options: { richButtons?: boolean },
+): boolean {
+  const telegramData = payload.channelData?.telegram as { buttons?: unknown } | undefined;
+  if (
+    options.richButtons !== true ||
+    payload.interactive ||
+    telegramData?.buttons !== undefined ||
+    payload.mediaUrl?.trim() ||
+    payload.mediaUrls?.some((url) => url.trim())
+  ) {
+    return false;
+  }
+  const blocks = normalizeMessagePresentation(payload.presentation)?.blocks ?? [];
+  const controls = blocks.filter(isMessagePresentationInteractiveBlock).length;
+  return controls > 0 && controls < blocks.length;
+}
+
 export function canonicalizeTelegramPresentationPayload(
   payload: ReplyPayload,
   options?: {
@@ -261,7 +289,9 @@ export function canonicalizeTelegramPresentationPayload(
     );
   // richButtons: each control block becomes a button row at its own place in the
   // message (a text-block stand-in carrying the row island), not keyboard rows.
-  const inPlaceRows = richTables && options?.richButtons === true;
+  const inPlaceRows =
+    richTables && telegramPresentationRowsInMessage(payload, { richButtons: options?.richButtons });
+  const rowRenderState = createTelegramButtonRowRenderState();
   const buttonRowIslands = new WeakMap<object, string>();
   for (const block of presentation.blocks) {
     if (!presentationControlsSelected || !isMessagePresentationInteractiveBlock(block)) {
@@ -282,7 +312,7 @@ export function canonicalizeTelegramPresentationPayload(
       const rows = buildNativeRows(nativeControlBlocks.splice(nativeBefore));
       if (rows?.length) {
         const standIn: MessagePresentation["blocks"][number] = { type: "text", text: "" };
-        buttonRowIslands.set(standIn, renderTelegramButtonRowIslands(rows));
+        buttonRowIslands.set(standIn, renderTelegramButtonRowIslands(rows, rowRenderState));
         fallbackBlocks.push(standIn);
       }
     }

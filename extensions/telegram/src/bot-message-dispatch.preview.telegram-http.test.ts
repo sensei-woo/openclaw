@@ -1,6 +1,7 @@
 import { projectAgentToolActivity } from "openclaw/plugin-sdk/agent-harness-runtime";
 import type { PluginHookReplyPayloadSendingEvent } from "openclaw/plugin-sdk/core";
 import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
+import { renderMessagePresentationFallbackText } from "openclaw/plugin-sdk/interactive-runtime";
 import type { ReplyPayload } from "openclaw/plugin-sdk/reply-payload";
 import { setReplyPayloadMetadata } from "openclaw/plugin-sdk/reply-payload-testing";
 import { describe, expect, it, vi } from "vitest";
@@ -662,6 +663,50 @@ describe("Telegram preview, presentation, and progress delivery through HTTP", (
       );
       if (mode === "off") {
         expect(http.texts()).toEqual(["Fast mode enabled", "The queued work is complete."]);
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "keeps the rows inside a streamed reply when it finishes (richButtons=%s)",
+    async (richButtons) => {
+      const presentation: NonNullable<ReplyPayload["presentation"]> = {
+        blocks: [
+          { type: "text", text: "TEST order A quote ready" },
+          { type: "buttons", buttons: [{ label: "Approve A", value: "::test approve a" }] },
+          { type: "text", text: "TEST order B quote ready" },
+          { type: "buttons", buttons: [{ label: "Approve B", value: "::test approve b" }] },
+        ],
+      };
+      await runTurn(
+        async (options) => {
+          await options?.onPartialReply?.({
+            text: "TEST order A quote ready. TEST order B quote ready.",
+          });
+          await waitForBotApiCall((call) => JSON.stringify(call.fields).includes("TEST order A"));
+        },
+        {
+          mode: "partial",
+          telegramCfg: { richMessages: true, richButtons },
+          finalReply: {
+            text: renderMessagePresentationFallbackText({ presentation }),
+            presentation,
+            presentationTextMode: "fallback",
+          },
+        },
+      );
+      const withReport = [...visibleMessages.entries()].filter(([, content]) =>
+        content.includes("TEST order B"),
+      );
+      expect(withReport).toHaveLength(1);
+      const [id, content] = withReport[0]!;
+      const markup = JSON.stringify(visibleMarkup.get(id) ?? null);
+      if (richButtons) {
+        expect(markup).toBe("null");
+        assertContains(content, '"callback_data":"::test approve b"');
+      } else {
+        expect(content).not.toContain('"type":"buttons"');
+        assertContains(markup, '"callback_data":"::test approve b"');
       }
     },
   );

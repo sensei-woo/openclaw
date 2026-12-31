@@ -16,6 +16,8 @@ import { danger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
 import { recordDeliveredCommandExchange } from "openclaw/plugin-sdk/session-transcript-runtime";
 import { prepareSkillCommandsForAgents } from "openclaw/plugin-sdk/skill-commands-runtime";
+import { precheckTelegramAbortContinuePress } from "./abort-continue-press.js";
+import { handleTelegramCatchupPress, isTelegramCatchupData } from "./activation-notice.js";
 import { withTelegramApiErrorLogging } from "./api-logging.js";
 import {
   hasTelegramApprovalCallbackPrefix,
@@ -54,10 +56,7 @@ import {
   withResolvedTelegramForumFlag,
 } from "./bot/helpers.js";
 import type { TelegramGetChat } from "./bot/types.js";
-import { precheckTelegramAbortContinuePress } from "./abort-continue-press.js";
 import { consumeTelegramButtonPress } from "./callback-press.js";
-import { isTelegramStopButtonData, precheckTelegramStopPress } from "./stop-button.js";
-import { handleTelegramCatchupPress, isTelegramCatchupData } from "./activation-notice.js";
 import {
   getTelegramCallbackQueryAnswerPromise,
   startTelegramCallbackQueryAnswer,
@@ -86,7 +85,9 @@ import {
   hasTelegramQuestionCallbackPrefix,
   parseTelegramQuestionCallbackData,
 } from "./question-callback-data.js";
+import { resolveTelegramPressedCallbackData } from "./rich-button-rows.js";
 import { buildInlineKeyboard } from "./send.js";
+import { isTelegramStopButtonData, precheckTelegramStopPress } from "./stop-button.js";
 import { buildTelegramConversationId } from "./topic-conversation.js";
 
 export function createTelegramCallbackRouter({
@@ -119,7 +120,7 @@ export function createTelegramCallbackRouter({
       }).catch(() => {});
     };
     const skipUpdate = shouldSkipUpdate(ctx);
-    const data = (callback.data ?? "").trim();
+    const data = resolveTelegramPressedCallbackData(callback, (callback.data ?? "").trim());
     const typedQuestionCallback = parseTelegramQuestionCallbackData(data);
     const earlyAnswerPromise = getTelegramCallbackQueryAnswerPromise(ctx);
     if (earlyAnswerPromise) {
@@ -150,7 +151,9 @@ export function createTelegramCallbackRouter({
       const nativeCallbackCommand = parseTelegramNativeCommandCallbackData(data);
       const hasReservedModelPrefix = data.startsWith("mdl1~");
       const hasReservedOpaquePrefix = hasTelegramOpaqueCallbackPrefix(data);
-      const opaqueCallbackData = parseTelegramOpaqueCallbackData(callback.data?.trimStart());
+      const opaqueCallbackData = parseTelegramOpaqueCallbackData(
+        resolveTelegramPressedCallbackData(callback, callback.data?.trimStart() ?? ""),
+      );
       // Agent-authored values stay data even when slash-prefixed; commands use action.type "command".
       // Agent buttons already delivered by v2026.11.5 continue as their marked value.
       const agentCallbackData = parseTelegramAgentCallbackData(data) ?? data;
@@ -728,6 +731,7 @@ export function createTelegramCallbackRouter({
             accountId,
             callbackMessage,
             callbackData: callback.data ?? "",
+            callbackQueryId: callback.id,
             senderId,
             callbackDataOnKeyboard: callbackDataOnMessage,
           });

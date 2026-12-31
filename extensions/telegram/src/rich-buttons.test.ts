@@ -1,13 +1,18 @@
 import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
-import { canonicalizeTelegramPresentationPayload } from "./interactive-fallback.js";
+import {
+  canonicalizeTelegramPresentationPayload,
+  telegramPresentationRowsInMessage,
+} from "./interactive-fallback.js";
 import type { InputRichBlock } from "./rich-block-model.js";
 import { markdownToTelegramRichBlocks } from "./rich-blocks.js";
 import {
   findTelegramRichButtonRow,
   greyOutTelegramKeyboard,
-  greyOutTelegramRichButtonRow,
+  greyOutTelegramRichButtonRows,
   renderTelegramButtonRowIslands,
+  resolveTelegramPressedCallbackData,
   setTelegramButtonRowKeyForTests,
+  unwrapTelegramRowCallbackData,
 } from "./rich-button-rows.js";
 import {
   claimTelegramButtonPress,
@@ -103,6 +108,42 @@ describe("buttons inside rich messages", () => {
     ]);
   });
 
+  it("keeps the keyboard when the controls ride on a media caption", () => {
+    const payload = canonicalizeTelegramPresentationPayload(
+      { presentation: report, mediaUrl: "https://example.com/photo.jpg" },
+      { richTables: true, richButtons: true },
+    );
+    expect(payload.text).not.toContain("tg-button-row");
+    const buttons = (payload.channelData?.telegram as { buttons?: unknown[][] }).buttons;
+    expect(buttons?.flat()).toHaveLength(3);
+  });
+
+  it("gives a repeated value its own row identity and hands the agent the value as written", () => {
+    const payload = canonicalizeTelegramPresentationPayload(
+      {
+        presentation: {
+          blocks: [
+            { type: "text", text: "TEST item 1" },
+            { type: "buttons", buttons: [{ label: "Skip", value: "skip" }] },
+            { type: "text", text: "TEST item 2" },
+            { type: "buttons", buttons: [{ label: "Skip", value: "skip" }] },
+          ],
+        },
+      },
+      { richTables: true, richButtons: true },
+    );
+    const rows = richBlocks(payload.text ?? "").filter((block) => block.type === "buttons");
+    const data = rows.map((row) =>
+      row.type === "buttons" ? (row.buttons[0] as { callback_data?: string }).callback_data : "",
+    );
+    expect(data[0]).not.toBe(data[1]);
+    expect(data.map((value) => unwrapTelegramRowCallbackData(value ?? ""))).toEqual([
+      data[0],
+      data[0],
+    ]);
+    expect(unwrapTelegramRowCallbackData("tgr1:x:skip")).toBe("tgr1:x:skip");
+  });
+
   it("is on only with richButtons and richMessages, never for HTML text", () => {
     const cfg = { channels: { telegram: { richMessages: true, richButtons: true } } };
     expect(resolveTelegramRichButtons({ cfg })).toBe(true);
@@ -113,6 +154,42 @@ describe("buttons inside rich messages", () => {
     expect(
       resolveTelegramRichButtons({ cfg: { channels: { telegram: { richMessages: true } } } }),
     ).toBe(false);
+  });
+});
+
+describe("where controls go", () => {
+  it("decides rows inside the message the same way for every send path", () => {
+    const text = { type: "text" as const, text: "TEST order A" };
+    const buttons = { type: "buttons" as const, buttons: [{ label: "Go", value: "go" }] };
+    const on = { richButtons: true };
+    expect(
+      telegramPresentationRowsInMessage({ presentation: { blocks: [text, buttons] } }, on),
+    ).toBe(true);
+    for (const payload of [
+      { presentation: { blocks: [buttons] } },
+      { presentation: { blocks: [text, buttons] }, mediaUrl: "https://example.com/a.jpg" },
+      { presentation: { blocks: [text, buttons] }, channelData: { telegram: { buttons: [] } } },
+    ]) {
+      expect(telegramPresentationRowsInMessage(payload, on)).toBe(false);
+    }
+    expect(
+      telegramPresentationRowsInMessage({ presentation: { blocks: [text, buttons] } }, {}),
+    ).toBe(false);
+  });
+
+  it("reads a row marker only off a row of the pressed rich message", () => {
+    const wrapped = "tgr1:2:skip";
+    const rich = {
+      rich_message: {
+        blocks: [{ type: "buttons", buttons: [{ text: "Skip", callback_data: wrapped }] }],
+      },
+    };
+    expect(resolveTelegramPressedCallbackData({ data: wrapped, message: rich }, wrapped)).toBe(
+      "skip",
+    );
+    expect(resolveTelegramPressedCallbackData({ data: wrapped, message: {} }, wrapped)).toBe(
+      wrapped,
+    );
   });
 });
 
@@ -134,7 +211,7 @@ describe("pressed buttons", () => {
     const row = findTelegramRichButtonRow(received, "a");
     assert(row);
     expect(row.path).toEqual([1]);
-    const edited = greyOutTelegramRichButtonRow(received, row, "a");
+    const edited = greyOutTelegramRichButtonRows(received, [row], "a");
     expect(edited?.[1]).toEqual({
       type: "buttons",
       buttons: [
@@ -158,7 +235,7 @@ describe("pressed buttons", () => {
     const withPhoto = [...received, { type: "photo", photo: [{ file_id: "x" }] }];
     const row = findTelegramRichButtonRow(withPhoto, "b");
     assert(row);
-    expect(greyOutTelegramRichButtonRow(withPhoto, row, "b")).toBeUndefined();
+    expect(greyOutTelegramRichButtonRows(withPhoto, [row], "b")).toBeUndefined();
   });
 
   it("greys out a whole keyboard and marks the pressed button", () => {
@@ -192,6 +269,7 @@ describe("pressed buttons", () => {
         claimed.set(key, value);
         return true;
       },
+      lookup: async () => undefined,
     });
     const rowA = telegramButtonPressKey({
       chatId: -100,
@@ -210,8 +288,8 @@ describe("pressed buttons", () => {
       claimTelegramButtonPress(rowA, record),
       claimTelegramButtonPress(rowASameButtons, record),
     ]);
-    expect(taps.toSorted()).toEqual([false, true]);
-    expect(await claimTelegramButtonPress(rowB, record)).toBe(true);
+    expect(taps.map((tap) => tap.outcome).toSorted()).toEqual(["claimed", "repeat"]);
+    expect((await claimTelegramButtonPress(rowB, record)).outcome).toBe("claimed");
     expect(telegramButtonPressKey({ accountId: "default", chatId: -100, messageKey: "42" })).toBe(
       "default:-100:42:keyboard",
     );

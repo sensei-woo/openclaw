@@ -46,7 +46,9 @@ export function resolveTelegramRichButtons(params: {
   );
 }
 
-// Claims: one per pressed row (rich) or message (keyboard), kept 30 days.
+// Claims: one per pressed row (rich) or message (keyboard), kept 30 days. The namespace options
+// must stay as the running plugin opened them: a hot reload reopens the namespace in the same
+// process, and different options are refused there.
 const TELEGRAM_BUTTON_PRESS_NAMESPACE = "telegram.button-presses";
 const TELEGRAM_BUTTON_PRESS_MAX_ENTRIES = 20_000;
 const TELEGRAM_BUTTON_PRESS_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -55,6 +57,8 @@ export type TelegramButtonPressRecord = {
   pressedAt: number;
   senderId: string;
   callbackData: string;
+  /** The callback query that owns the press: its own retry or replay may run again. */
+  callbackQueryId?: string;
 };
 
 type PressStore = {
@@ -63,6 +67,7 @@ type PressStore = {
     value: TelegramButtonPressRecord,
     opts?: { ttlMs?: number },
   ): Promise<boolean>;
+  lookup(key: string): Promise<TelegramButtonPressRecord | undefined>;
 };
 
 let pressStoreOverride: PressStore | undefined;
@@ -99,12 +104,33 @@ export function telegramButtonPressKey(params: {
   return `${normalizeAccountId(params.accountId ?? undefined)}:${params.chatId}:${params.messageKey}:${scope}`;
 }
 
-/** Claim a press; false when the row or keyboard was already pressed. */
+export type TelegramButtonPressClaim =
+  | { outcome: "claimed" }
+  /** The same callback query again (a retry after a failure, or a replay after a restart). */
+  | { outcome: "owner-retry" }
+  | { outcome: "repeat"; record?: TelegramButtonPressRecord };
+
+/** Claim a press. Only the first callback query for a row or keyboard owns it. */
 export async function claimTelegramButtonPress(
   key: string,
   record: TelegramButtonPressRecord,
-): Promise<boolean> {
-  return await openPressStore().registerIfAbsent(key, record, {
-    ttlMs: TELEGRAM_BUTTON_PRESS_TTL_MS,
-  });
+): Promise<TelegramButtonPressClaim> {
+  const store = openPressStore();
+  if (await store.registerIfAbsent(key, record, { ttlMs: TELEGRAM_BUTTON_PRESS_TTL_MS })) {
+    return { outcome: "claimed" };
+  }
+  const existing = await store.lookup(key);
+  if (
+    existing?.callbackQueryId !== undefined &&
+    existing.callbackQueryId === record.callbackQueryId
+  ) {
+    return { outcome: "owner-retry" };
+  }
+  return { outcome: "repeat", ...(existing ? { record: existing } : {}) };
+}
+
+/** Which of these claim keys are taken. */
+export async function lookupTelegramButtonPressClaims(keys: readonly string[]): Promise<boolean[]> {
+  const store = openPressStore();
+  return await Promise.all(keys.map(async (key) => (await store.lookup(key)) !== undefined));
 }

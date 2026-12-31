@@ -25,6 +25,7 @@ import type { ReplyPayload } from "openclaw/plugin-sdk/reply-runtime";
 import { createTelegramActionGate, resolveTelegramPollActionGateState } from "./accounts.js";
 import { TELEGRAM_MESSAGE_ACTION_MAP } from "./action-names.js";
 import {
+  assertTelegramEphemeralSendSupported,
   normalizeTelegramDeliveryPin,
   readTelegramChatId,
   readTelegramForumTopicIconColor,
@@ -414,6 +415,12 @@ export async function handleTelegramAction(
     const forceDocument =
       readBooleanParam(params, "forceDocument") ?? readBooleanParam(params, "asDocument") ?? false;
     const pin = normalizeTelegramDeliveryPin(params);
+    assertTelegramEphemeralSendSupported({
+      ephemeralReceiverUserId,
+      location: Boolean(location),
+      mediaCount: mediaUrls.length,
+      pin: Boolean(pin),
+    });
     const telegramData =
       buttons || quoteText || messageEffectId || ephemeralReceiverUserId !== undefined
         ? {

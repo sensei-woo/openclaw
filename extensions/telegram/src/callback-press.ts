@@ -5,16 +5,25 @@
 // row inside a rich message) or the whole keyboard is greyed out in place with
 // native disabled buttons, the pressed one marked. Ephemeral messages are edited
 // through the editEphemeralMessage* methods.
+//
+// The claim records the callback query that made it. That same query coming back
+// (Telegram redelivers an unacknowledged update; the ingress spool replays one after a
+// restart or a retryable failure) is the press itself, not a second tap: it runs again
+// and the turn's inbound dedupe (keyed by the callback query id) keeps it to one turn.
+// Any other callback query for the row or keyboard is a repeat and starts nothing.
 import type { Api } from "grammy";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import {
   findTelegramRichButtonRow,
   greyOutTelegramKeyboard,
-  greyOutTelegramRichButtonRow,
+  greyOutTelegramRichButtonRows,
+  listTelegramRichButtonRows,
+  telegramRichButtonRowCallbackData,
 } from "./rich-button-rows.js";
 import {
   claimTelegramButtonPress,
+  lookupTelegramButtonPressClaims,
   resolveTelegramRichButtons,
   telegramButtonPressKey,
 } from "./rich-buttons.js";
@@ -29,7 +38,10 @@ type CallbackMessageLike = {
   reply_markup?: { inline_keyboard?: ReadonlyArray<ReadonlyArray<Record<string, unknown>>> };
 };
 
-/** "stock": feature off or not an agent button; "consumed": first press; "repeat": refuse. */
+/**
+ * "stock": feature off or not an agent button; "consumed": this callback owns the press (first
+ * delivery or its own retry); "repeat": another callback already owns it, start nothing.
+ */
 export type TelegramButtonPressOutcome = "stock" | "consumed" | "repeat";
 
 export async function consumeTelegramButtonPress(params: {
@@ -37,7 +49,9 @@ export async function consumeTelegramButtonPress(params: {
   cfg: OpenClawConfig;
   accountId?: string | null;
   callbackMessage: object;
+  /** The callback data exactly as Telegram sent it (row wrappers included). */
   callbackData: string;
+  callbackQueryId: string;
   senderId: string;
   callbackDataOnKeyboard: boolean;
 }): Promise<TelegramButtonPressOutcome> {
@@ -63,24 +77,21 @@ export async function consumeTelegramButtonPress(params: {
   const messageKey = ephemeral
     ? `e${ephemeralId}@${message.date ?? 0}`
     : String(message.message_id);
-  const key = telegramButtonPressKey({
-    accountId: params.accountId,
-    chatId: message.chat.id,
-    messageKey,
-    ...(richRow
-      ? {
-          rowCallbackData: richRow.buttons
-            .map((button) => button.callback_data)
-            .filter((data): data is string => typeof data === "string"),
-        }
-      : {}),
-  });
-  const claimed = await claimTelegramButtonPress(key, {
+  const keyFor = (rowCallbackData?: readonly string[]) =>
+    telegramButtonPressKey({
+      accountId: params.accountId,
+      chatId: message.chat.id,
+      messageKey,
+      ...(rowCallbackData ? { rowCallbackData } : {}),
+    });
+  const key = keyFor(richRow ? telegramRichButtonRowCallbackData(richRow) : undefined);
+  const claim = await claimTelegramButtonPress(key, {
     pressedAt: Date.now(),
     senderId: params.senderId,
     callbackData: params.callbackData,
+    callbackQueryId: params.callbackQueryId,
   });
-  if (!claimed) {
+  if (claim.outcome === "repeat") {
     logVerbose(`telegram: refused repeat button press ${key} from ${params.senderId}`);
     return "repeat";
   }
@@ -89,14 +100,23 @@ export async function consumeTelegramButtonPress(params: {
     : { chat_id: message.chat.id, message_id: message.message_id };
   try {
     if (richRow) {
-      const blocks = greyOutTelegramRichButtonRow(
+      // Grey out every consumed row, not only this one: this callback's message snapshot may
+      // predate the edit an earlier tap on another row made.
+      const rows = listTelegramRichButtonRows(message.rich_message?.blocks);
+      const claimed = await lookupTelegramButtonPressClaims(
+        rows.map((row) => keyFor(telegramRichButtonRowCallbackData(row))),
+      );
+      const consumedRows = rows.filter(
+        (row, index) => claimed[index] || row.path.join(".") === richRow.path.join("."),
+      );
+      const blocks = greyOutTelegramRichButtonRows(
         message.rich_message?.blocks ?? [],
-        richRow,
+        consumedRows,
         params.callbackData,
       );
       if (blocks) {
         // SAFETY: received text blocks are wire-compatible with their Input* forms
-        // (greyOutTelegramRichButtonRow refuses messages with any other block).
+        // (greyOutTelegramRichButtonRows refuses messages with any other block).
         const rich_message = {
           blocks,
           ...(message.rich_message?.is_rtl ? { is_rtl: true } : {}),

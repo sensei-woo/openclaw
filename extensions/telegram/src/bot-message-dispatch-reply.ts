@@ -61,7 +61,11 @@ import {
   shouldSuppressTelegramError,
 } from "./error-policy.js";
 import { shouldSuppressLocalTelegramExecApprovalPrompt } from "./exec-approvals.js";
-import { applyTextToPayload, markTelegramDroppedControlFallback } from "./interactive-fallback.js";
+import {
+  applyTextToPayload,
+  markTelegramDroppedControlFallback,
+  telegramPresentationRowsInMessage,
+} from "./interactive-fallback.js";
 import { createTelegramReasoningStepState } from "./reasoning-lane-coordinator.js";
 import { resolveTelegramTargetChatType } from "./targets.js";
 
@@ -99,15 +103,18 @@ function toTelegramVisiblePartialDeliveryError(error: unknown): unknown {
 function resolvePayloadTelegramControls(
   turn: Turn,
   payload: ReplyPayload,
-): { payload: ReplyPayload; buttons: TelegramInlineButtons | undefined } {
+): { payload: ReplyPayload; buttons: TelegramInlineButtons | undefined; rowsInMessage: boolean } {
   const telegramData = payload.channelData?.telegram as
     | { buttons?: TelegramInlineButtons }
     | undefined;
   const droppedControls: TelegramDroppedControl[] = [];
+  const rowsInMessage = telegramPresentationRowsInMessage(payload, {
+    richButtons: turn.richButtons,
+  });
   const buttons = resolveTelegramInlineButtons(
     {
       buttons: telegramData?.buttons,
-      presentation: normalizeMessagePresentation(payload.presentation),
+      presentation: rowsInMessage ? undefined : normalizeMessagePresentation(payload.presentation),
       interactive: payload.interactive,
     },
     {
@@ -130,6 +137,7 @@ function resolvePayloadTelegramControls(
         )
       : normalizedPayload,
     buttons,
+    rowsInMessage,
   };
 }
 export function createReplyState(): TelegramReplyStateSlice {
@@ -328,7 +336,8 @@ async function deliverReplyWithNormalization(
   const telegramButtons = controls.buttons;
   const reply = resolveSendableOutboundReplyParts(effectivePayload);
   const hasExecApproval = effectivePayload.channelData?.execApproval !== undefined;
-  const hasMediaOrControls = reply.hasMedia || telegramButtons !== undefined || hasExecApproval;
+  const hasMediaOrControls =
+    reply.hasMedia || telegramButtons !== undefined || controls.rowsInMessage || hasExecApproval;
   if (
     !hasMediaOrControls &&
     effectivePayload.interactive === undefined &&
@@ -546,7 +555,7 @@ async function deliverReplyWithNormalization(
             payload: lanePayload,
             infoKind: info.kind,
             buttons: telegramButtons,
-            ...(isAskUserPayload ? { finalizePreview: true } : {}),
+            ...(isAskUserPayload || controls.rowsInMessage ? { finalizePreview: true } : {}),
             onPlatformSendDispatch: info.onPlatformSendDispatch,
             assertPlatformSendAuthorized: info.assertPlatformSendAuthorized,
             bindPendingFinalDelivery: info.bindPendingFinalDelivery,

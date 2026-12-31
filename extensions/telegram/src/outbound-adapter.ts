@@ -12,6 +12,7 @@ import { parseStrictPositiveInteger } from "openclaw/plugin-sdk/number-runtime";
 import { resolveSendableOutboundReplyParts } from "openclaw/plugin-sdk/reply-payload";
 import type { ReplyPayload } from "openclaw/plugin-sdk/reply-runtime";
 import { sanitizeAssistantVisibleText } from "openclaw/plugin-sdk/text-chunking";
+import { assertTelegramEphemeralSendSupported } from "./action-params.js";
 import { resolveTelegramInlineButtons, type TelegramInlineButtons } from "./button-types.js";
 import { TELEGRAM_MAX_CAPTION_LENGTH, telegramCaptionDeliveryMetadata } from "./caption.js";
 import {
@@ -248,6 +249,13 @@ export async function sendTelegramPayloadMessages(params: {
     ...(payload.audioAsVoice === true ? { asVoice: true } : {}),
     ...(payload.videoAsNote === true ? { asVideoNote: true } : {}),
   };
+  assertTelegramEphemeralSendSupported({
+    ephemeralReceiverUserId: payloadOpts.ephemeralReceiverUserId,
+    location: Boolean(payload.location),
+    mediaCount: mediaUrls.length,
+    pin: Boolean(payload.delivery?.pin),
+    reaction: Boolean(reactionEmoji),
+  });
   if (payload.location) {
     if (
       mediaUrls.length > 0 ||
