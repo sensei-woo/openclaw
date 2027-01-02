@@ -283,7 +283,9 @@ Done this way for 2026.12.27 (2027-01-02).
    OpenClaw plans its config upgrade once per build, 45 s in the rehearsal and over 3 minutes on
    2026-12-31, when the box was at load 110. Pick a quiet moment. A release can add one-time work of
    its own, so rehearse with full-size databases **and** the agents' `memory/` folders; without those
-   folders the slowest step of 2026.12.27 did not show.
+   folders the slowest step of 2026.12.27 did not show. The scripts that do it, sealed off from the
+   network and with a config copy that holds no secrets, are in `rehearsal/` beside the tarball; they
+   name a scratch folder that is gone, so set a new one.
 8. **The Macs last:** `openclaw-clients-update <version>` once the gateway has been checked. They only
    move up, so a gateway rolled back afterwards has newer Macs.
 
