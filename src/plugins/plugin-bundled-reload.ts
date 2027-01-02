@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPathInside } from "../infra/path-guards.js";
 import { readRuntimeDependencyOwnership } from "../infra/runtime-dependency-ownership.js";
+import { isSplitBundledPlugin } from "./bundled-plugin-split.js";
 
 export type BundledPluginReloadSource = {
   hostRoot: string;
@@ -11,7 +12,11 @@ export type BundledPluginReloadSource = {
 
 export function resolveBundledPluginReloadSource(rootDir: string): BundledPluginReloadSource {
   const parent = path.dirname(rootDir);
-  if (path.basename(parent) !== "extensions") {
+  // A split plugin shares no chunks with core, so it is captured as its own package.
+  if (
+    path.basename(parent) !== "extensions" ||
+    isSplitBundledPlugin(path.basename(rootDir), rootDir)
+  ) {
     return { hostRoot: rootDir, ownedPaths: ["."] };
   }
   const tree = path.dirname(parent);

@@ -10,6 +10,7 @@ import {
 import { renderTelegramHtmlText, telegramHtmlToPlainTextFallback } from "./format.js";
 import { renderTelegramProgressDraftPreview } from "./progress-draft-preview.js";
 import { buildTelegramRichMarkdownPlan, type TelegramInputRichMessage } from "./rich-message.js";
+import { buildTelegramStopButtonMarkup, buildTelegramStopButtonRow } from "./stop-button.js";
 
 function floodError(description: string) {
   const retryAfter = Number(/retry after (\d+)/.exec(description)?.[1]);
@@ -81,6 +82,31 @@ async function withFakeTimers(run: () => Promise<void>) {
 }
 
 describe("createTelegramDraftStream", () => {
+  it("puts its buttons on a keyboard when Telegram refuses the rich message", async () => {
+    const api = createMockDraftApi();
+    const refused = new Error("400: Bad Request: RICH_MESSAGE_ENTITY_INVALID");
+    api.raw.sendRichMessage.mockRejectedValueOnce(refused);
+    api.raw.editMessageText.mockRejectedValueOnce(refused);
+    const replyMarkup = buildTelegramStopButtonMarkup();
+    const richButtonRow = buildTelegramStopButtonRow();
+    const stream = createDraftStream(api, { richMessages: true, replyMarkup, richButtonRow });
+    const show = async (text: string) => {
+      stream.update(text);
+      await stream.flush();
+    };
+
+    await show("working");
+    expectPreviewSend(api, "working", { reply_markup: replyMarkup });
+    await show("still working");
+    expect(api.editMessageText).toHaveBeenLastCalledWith(123, 17, "still working", {
+      reply_markup: replyMarkup,
+    });
+    await show("nearly done");
+    const [edit] = api.raw.editMessageText.mock.lastCall!;
+    expect(edit.rich_message.blocks.at(-1)).toEqual(richButtonRow);
+    expect(edit).not.toHaveProperty("reply_markup");
+  });
+
   it("materializes only the newest lazy partial in a throttle window", async () => {
     await withFakeTimers(async () => {
       vi.setSystemTime(0);

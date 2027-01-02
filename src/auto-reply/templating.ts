@@ -286,6 +286,11 @@ export type MsgContext = Partial<CanonicalInboundText> & {
   CommandInterpretationSuppressed?: boolean;
   CommandTargetSessionKey?: string;
   CommandCancelledQueuedCount?: number;
+  /**
+   * Fork: a press of the Stop button by someone without /stop access, set only by a channel's
+   * button code. It may stop the run in progress as its owner or starter, and nothing else.
+   */
+  StopRunOnly?: boolean;
   AcpDispatchTailAfterReset?: boolean;
   GatewayClientScopes?: string[];
   TurnGrant?: TurnGrant;

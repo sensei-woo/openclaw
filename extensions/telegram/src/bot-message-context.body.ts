@@ -101,6 +101,7 @@ export async function resolveTelegramInboundBody(params: {
   requireMentionInBotThreads?: boolean;
   options?: TelegramMessageContextOptions;
   logger: TelegramLogger;
+  onAudioPreflightStart?: () => void;
 }) {
   const {
     cfg,
@@ -254,6 +255,11 @@ export async function resolveTelegramInboundBody(params: {
 
   if (needsPreflightTranscription) {
     try {
+      params.onAudioPreflightStart?.();
+    } catch (err) {
+      logVerbose(`telegram: audio preflight start cue failed: ${String(err)}`);
+    }
+    try {
       const { transcribeFirstAudio } = await loadMediaUnderstandingRuntime();
       const tempCtx: MsgContext = {
         Provider: "telegram",
@@ -328,6 +334,8 @@ export async function resolveTelegramInboundBody(params: {
 
   if (
     isGroup &&
+    // Fork: core limits this press to the presser's own run; it grants no command access.
+    !options?.stopRunOnly &&
     (commandGate.shouldBlockControlCommand || (commandSource === "native" && !commandAuthorized))
   ) {
     logInboundDrop({
@@ -397,7 +405,10 @@ export async function resolveTelegramInboundBody(params: {
               channelId: "telegram",
               accountId,
               conversationId: originatingTo,
-              messageId: typeof msg.message_id === "number" ? String(msg.message_id) : undefined,
+              messageId:
+                typeof msg.message_id === "number" && msg.message_id > 0
+                  ? String(msg.message_id)
+                  : undefined,
               senderId: senderId || undefined,
               senderName: buildSenderName(msg),
               senderUsername: senderUsername || undefined,

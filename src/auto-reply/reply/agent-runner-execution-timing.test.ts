@@ -217,7 +217,14 @@ it("keeps native start facts when an earlier event's preparation settles late", 
     return { payloads: [{ text: "done" }], meta: {} };
   });
   try {
-    await executeAgentTurn(createMinimalRunAgentTurnParams({ opts: { onAgentRunStart } }));
+    // Fork: the channel's early progress message hangs on the same moment, and cannot fail the run.
+    const onRunProgressStart = vi.fn(() => {
+      throw new Error("progress message failed");
+    });
+    await executeAgentTurn(
+      createMinimalRunAgentTurnParams({ opts: { onAgentRunStart, onRunProgressStart } }),
+    );
+    expect(onRunProgressStart).toHaveBeenCalledTimes(1);
     expect(onAgentRunStart).toHaveBeenCalledTimes(1);
     expect(onAgentRunStart.mock.lastCall?.[3]).toEqual(nativeStart);
     expect(prepare).toHaveBeenCalledTimes(1);

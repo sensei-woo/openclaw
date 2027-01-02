@@ -67,6 +67,16 @@ export type TelegramAccountConfig = CommonChannelMessagingConfig<
     groups?: Record<string, TelegramGroupConfig>;
     direct?: Record<string, TelegramDirectConfig>;
     richMessages?: boolean;
+    /**
+     * Render presentation buttons inside rich messages (Bot API 10.3 button rows), each
+     * under the block it belongs to, and grey out a row once pressed. Needs richMessages.
+     */
+    richButtons?: boolean;
+    /**
+     * Fork: announce /activation changes in the group and, on a switch to always, offer owners
+     * to answer the messages skipped while a tag was needed. Default: off.
+     */
+    activationNotice?: { enabled?: boolean; maxMessages?: number; maxAgeHours?: number };
     widgets?: boolean;
     network?: TelegramNetworkConfig;
     proxy?: string;

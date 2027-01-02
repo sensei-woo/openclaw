@@ -23,6 +23,8 @@ import {
 } from "./accounts.js";
 import { TELEGRAM_MESSAGE_ACTION_MAP } from "./action-names.js";
 import {
+  assertTelegramEphemeralSendSupported,
+  readTelegramEphemeralReceiver,
   readTelegramMessageEffectId,
   resolveTelegramChatIdDeliveryTarget,
 } from "./action-params.js";
@@ -173,6 +175,12 @@ export const telegramMessageActions: ChannelMessageActionAdapter = {
           ),
           effect: Type.Optional(Type.String({ description: "Alias for effectId." })),
           quoteText: Type.Optional(Type.String({ description: "Telegram reply quote text." })),
+          ephemeralTo: Type.Optional(
+            Type.String({
+              description:
+                "Groups only: numeric Telegram user id of the one member who sees this message (an ephemeral message; nobody else in the group does). The bot must be a group admin. Use for an approval card or a private number shown to one person.",
+            }),
+          ),
           location: Type.Optional(
             Type.Object(
               {
@@ -222,15 +230,29 @@ export const telegramMessageActions: ChannelMessageActionAdapter = {
   },
   prepareSendPayload: async ({ ctx, to, payload }) => {
     rejectTelegramNativeButtonParams(ctx.params);
+    // An ephemeral send must reach the Telegram sender even as plain text: core delivery
+    // knows no receiver, so the param rides in channelData like the quote and effect.
+    const ephemeralReceiverUserId =
+      ctx.action === "send" ? readTelegramEphemeralReceiver(ctx.params, to) : undefined;
     if (
       ctx.action !== "send" ||
-      (!payload.presentation && !payload.location && payload.videoAsNote !== true)
+      (!payload.presentation &&
+        !payload.location &&
+        payload.videoAsNote !== true &&
+        ephemeralReceiverUserId === undefined)
     ) {
       return null;
     }
+    assertTelegramEphemeralSendSupported({
+      ephemeralReceiverUserId,
+      location: Boolean(payload.location),
+      mediaCount: payload.mediaUrls?.length ?? (payload.mediaUrl ? 1 : 0),
+      pin: Boolean(payload.delivery?.pin),
+      reaction: Boolean(asNonArrayRecord(payload.channelData?.telegram)?.reaction),
+    });
     const quoteText = readStringParam(ctx.params, "quoteText", { trim: false });
     const messageEffectId = readTelegramMessageEffectId(ctx.params, to);
-    if (!quoteText && !messageEffectId) {
+    if (!quoteText && !messageEffectId && ephemeralReceiverUserId === undefined) {
       return payload;
     }
     const telegramData = asNonArrayRecord(payload.channelData?.telegram);
@@ -242,6 +264,7 @@ export const telegramMessageActions: ChannelMessageActionAdapter = {
           ...telegramData,
           ...(quoteText ? { quoteText } : {}),
           ...(messageEffectId ? { messageEffectId } : {}),
+          ...(ephemeralReceiverUserId !== undefined ? { ephemeralReceiverUserId } : {}),
         },
       },
     };

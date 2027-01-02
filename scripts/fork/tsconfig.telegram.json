@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.extensions.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "tsBuildInfoFile": "../../.artifacts/tsgo-cache/telegram-plugin.tsbuildinfo"
+  },
+  "include": ["../../src/**/*.d.ts", "../../ui/src/**/*.d.ts", "../../extensions/telegram/**/*"],
+  "exclude": [
+    "../../node_modules",
+    "../../**/dist/**",
+    "../../**/*.test.ts",
+    "../../**/*test-helpers.ts",
+    "../../**/*test-harness.ts",
+    "../../**/*test-support.ts",
+    "../../extensions/**/src/test-support/**"
+  ]
+}

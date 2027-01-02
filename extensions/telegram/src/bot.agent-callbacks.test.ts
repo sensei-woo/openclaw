@@ -3,12 +3,18 @@ import {
   clearPluginInteractiveHandlers,
   registerPluginInteractiveHandler,
 } from "openclaw/plugin-sdk/plugin-runtime";
+import {
+  createPluginStateKeyedStoreV2ForTests,
+  resetPluginStateStoreForTests,
+} from "openclaw/plugin-sdk/plugin-state-test-runtime";
 import { createOpenClawTestState } from "openclaw/plugin-sdk/test-state";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { makeTelegramConfig, type TelegramChannelConfig } from "./bot.config.test-support.js";
 import { telegramBotInfoForTest } from "./bot.create-telegram-bot.test-support.js";
 import { createTelegramCallbackContext } from "./bot.test-helpers.js";
 import { buildTelegramOpaqueCallbackData } from "./native-command-callback-data.js";
+import { claimTelegramButtonPress } from "./rich-buttons.js";
+import { getOptionalTelegramRuntime, setTelegramRuntime } from "./runtime.js";
 
 const {
   dispatchReplyWithBufferedBlockDispatcher,
@@ -70,6 +76,19 @@ it("delivers an unclaimed agent tap to the agent as data without the mark", asyn
     reply_markup: { inline_keyboard: [] },
   });
   expect(sendMessageSpy).not.toHaveBeenCalled();
+});
+
+it("delivers a tap on a recipient-only (ephemeral) group message, which has no message id", async () => {
+  useConfig({ groupPolicy: "open", historyLimit: 20, groups: { "*": { requireMention: false } } });
+  await tap(AGENT_CALLBACK, {
+    message_id: 0,
+    ephemeral_message_id: 3,
+    receiver_user: { id: 42, is_bot: false, first_name: "Ada" },
+    chat: { id: -100999, type: "supergroup", title: "Ops" },
+  });
+
+  expect(replySpy).toHaveBeenCalledOnce();
+  expect(replySpy.mock.calls[0]?.[0].Body).toContain("callback_data: /pick a|1");
 });
 
 it("delivers an agent button already sent by v2026.11.5", async () => {
@@ -235,5 +254,34 @@ it("answers a message received while a typed /stop waits for its permission chec
     expect(dispatchedStops()[0]).toEqual({ ...STOPPED, cancelled: 1 });
   } finally {
     timers.mockRestore();
+  }
+});
+
+it("claims a press through the press namespace the running plugin already opened", async () => {
+  resetPluginStateStoreForTests();
+  const state = await createOpenClawTestState({ layout: "state-only" });
+  const previous = getOptionalTelegramRuntime();
+  try {
+    const open = (options: Record<string, unknown>) =>
+      createPluginStateKeyedStoreV2ForTests("telegram", { ...options, env: state.env } as never, {
+        assertCurrent() {},
+      });
+    open({
+      namespace: "telegram.button-presses",
+      maxEntries: 20_000,
+      overflowPolicy: "evict-oldest",
+    });
+    setTelegramRuntime({ state: { openKeyedStoreV2: open } } as never);
+
+    const record = { pressedAt: 1, senderId: "1", callbackData: "go", callbackQueryId: "q1" };
+    expect(await claimTelegramButtonPress("default:1:2:keyboard", record)).toEqual({
+      outcome: "claimed",
+    });
+    expect(
+      await claimTelegramButtonPress("default:1:2:keyboard", { ...record, callbackQueryId: "q2" }),
+    ).toMatchObject({ outcome: "repeat" });
+  } finally {
+    setTelegramRuntime(previous as never);
+    await state.cleanup();
   }
 });

@@ -58,6 +58,8 @@ import { resolveAbortReplyOutcome, type PreparedFastAbortRequest } from "./abort
 import type { FastAbortRequestParams, FastAbortResult } from "./abort.types.js";
 import { resolveEffectiveResetTargetSessionKey } from "./acp-reset-target.js";
 import { resolveSessionConversationBindingContext } from "./session-conversation-binding.js";
+import { findActiveRunOperation } from "./stop-button-check.js";
+import { executeStopRunOnly } from "./stop-own-run.js";
 
 type ChannelStopTarget = SessionControllerInput | ReplyOperation;
 type ChannelStopSession = { agentId?: string; sessionKey?: string };
@@ -443,6 +445,10 @@ export async function executeFastAbortRequest(
   request: PreparedFastAbortRequest,
 ): Promise<FastAbortResult> {
   const { ctx, cfg } = params;
+  // Fork: a Stop button press by someone without /stop access never reaches the session-wide Stop.
+  if (ctx.StopRunOnly) {
+    return await executeStopRunOnly(params, request);
+  }
   const { commandSessionKey, targetKey, resolveTargetAgentId } = request;
   const agentId = resolveTargetAgentId();
   const resolveGatewayContext =
@@ -474,6 +480,7 @@ export async function executeFastAbortRequest(
       });
     };
     const mainCapture = captureTarget(resolvedTargetKey);
+    const startedBy = findActiveRunOperation(resolvedTargetKey)?.requesterPrincipalKey;
     const sourceCapture =
       commandSessionKey && commandSessionKey !== resolvedTargetKey
         ? captureTarget(commandSessionKey)
@@ -672,6 +679,7 @@ export async function executeFastAbortRequest(
     return {
       handled: true,
       ...resolveAbortReplyOutcome(executionOutcome, ctx.CommandCancelledQueuedCount),
+      ...(startedBy ? { startedBy } : {}),
     };
   }
 

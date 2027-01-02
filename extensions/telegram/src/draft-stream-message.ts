@@ -1,5 +1,5 @@
 import type { Bot } from "grammy";
-import type { Message, MessageEntity } from "grammy/types";
+import type { InputRichBlockButtons, Message, MessageEntity } from "grammy/types";
 import type { MarkdownTableMode } from "openclaw/plugin-sdk/config-contracts";
 import { withTelegramNativeQuoteFallback } from "./reply-parameters.js";
 import {
@@ -37,6 +37,25 @@ export function toDraftSnapshot(page: TelegramTextDeliveryPage): TelegramDraftMe
     text: page.plainText,
     sourceText: page.sourceText,
     sourceTextMode: page.sourceTextMode,
+  };
+}
+
+type DraftButtons = { replyMarkup?: unknown; richButtonRow?: InputRichBlockButtons };
+
+/** Message content with its buttons: inside a rich message when there is a row, else as a keyboard. */
+function withDraftButtons(
+  buttons: DraftButtons,
+  richMessage: TelegramInputRichMessage | undefined,
+): { richMessage?: TelegramInputRichMessage; markup: { reply_markup?: never } } {
+  if (richMessage && buttons.richButtonRow) {
+    return {
+      richMessage: { ...richMessage, blocks: [...richMessage.blocks, buttons.richButtonRow] },
+      markup: {},
+    };
+  }
+  return {
+    richMessage,
+    markup: buttons.replyMarkup ? { reply_markup: buttons.replyMarkup as never } : {},
   };
 }
 
@@ -86,24 +105,31 @@ export async function editTelegramDraftMessage(params: {
   linkPreviewParams: NonNullable<Parameters<Bot["api"]["editMessageText"]>[3]>;
   request: <T>(send: () => Promise<T>) => Promise<T>;
   warn?: (message: string) => void;
+  /** Fork: an inline keyboard kept on every edit (Telegram drops one an edit omits). */
+  replyMarkup?: unknown;
+  /** Fork: replaces replyMarkup on a rich send; a plain or HTML one still needs the keyboard. */
+  richButtonRow?: InputRichBlockButtons;
 }): Promise<TelegramDraftMessageSnapshot> {
   const delivery = await deliverDraftPage<unknown>({
     page: params.page,
     context: "stream preview edit",
     warn: params.warn,
     request: params.request,
-    send: ({ text, parseMode, richMessage, entities }) => {
+    send: ({ text, parseMode, richMessage: content, entities }) => {
+      const { richMessage, markup } = withDraftButtons(params, content);
       if (richMessage) {
         return params.api.raw.editMessageText({
           chat_id: params.chatId,
           message_id: params.messageId,
           rich_message: richMessage,
+          ...markup,
         });
       }
       const other = {
         ...(parseMode ? { parse_mode: parseMode } : {}),
         ...(entities?.length ? { entities } : {}),
         ...params.linkPreviewParams,
+        ...markup,
       };
       return Object.keys(other).length > 0
         ? params.api.editMessageText(params.chatId, params.messageId, text, other)
@@ -121,6 +147,10 @@ export async function sendTelegramDraftMessage(params: {
   linkPreviewParams: Record<string, unknown>;
   assertCurrentSend: () => void;
   warn?: (message: string) => void;
+  /** Fork: an inline keyboard on the preview message (the Stop button). */
+  replyMarkup?: unknown;
+  /** Fork: replaces replyMarkup on a rich send; a plain or HTML one still needs the keyboard. */
+  richButtonRow?: InputRichBlockButtons;
 }) {
   const { chatId, linkPreviewParams, page, assertCurrentSend } = params;
   const sendPlannedMessage = (sendMessageParams: Record<string, unknown>) =>
@@ -128,19 +158,22 @@ export async function sendTelegramDraftMessage(params: {
       page,
       context: "stream preview",
       warn: params.warn,
-      send: ({ text, parseMode, richMessage, entities }) => {
+      send: ({ text, parseMode, richMessage: content, entities }) => {
         assertCurrentSend();
+        const { richMessage, markup } = withDraftButtons(params, content);
         return richMessage
           ? params.api.raw.sendRichMessage({
               chat_id: chatId,
               rich_message: richMessage,
               ...sendMessageParams,
+              ...markup,
             })
           : params.api.sendMessage(chatId, text, {
               ...(parseMode ? { parse_mode: parseMode } : {}),
               ...(entities?.length ? { entities } : {}),
               ...sendMessageParams,
               ...linkPreviewParams,
+              ...markup,
             });
       },
     });

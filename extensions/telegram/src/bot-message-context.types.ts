@@ -52,6 +52,8 @@ export type TelegramMessageContextOptions = {
   channelIngressResolvers?: readonly TelegramChannelIngressResolver[];
   pluginCommandDispatch?: PluginCommandDispatch;
   cancelledQueuedCount?: number;
+  /** Fork: a Stop button press limited to the run in progress (stop-button.ts). */
+  stopRunOnly?: boolean;
 };
 
 export type TelegramPromptContextEntry = NonNullable<

@@ -32,6 +32,7 @@ import {
   resolveTelegramReasoningLevel,
 } from "./bot-message-dispatch-session.js";
 import { runTelegramDispatchTurn } from "./bot-message-dispatch-turn.js";
+import { beginTelegramActivationWatch, buildTelegramCatchupKeyboard } from "./activation-notice.js";
 import type {
   DispatchTelegramMessageParams,
   TelegramDispatchTurn,
@@ -43,6 +44,7 @@ import {
   buildTelegramNativeQuoteCandidate,
   type TelegramNativeQuoteCandidateByMessageId,
 } from "./bot/native-quote.js";
+import { resolveTelegramRichButtons } from "./rich-buttons.js";
 import { resolveTelegramRichMessages, resolveTelegramTableMode } from "./rich-messages-config.js";
 import { cacheSticker, describeStickerImage } from "./sticker-cache.js";
 import { resolveStickerVisionSupport } from "./sticker-vision.js";
@@ -128,7 +130,42 @@ async function prepareTelegramSticker(params: {
   logVerbose(`telegram: cached sticker description for ${sticker.fileUniqueId}`);
 }
 
+// Fork: announce an /activation change in the group (activation-notice.ts).
 export const dispatchTelegramMessage = async (
+  dispatchParams: DispatchTelegramMessageParams,
+): Promise<TelegramDispatchResult> => {
+  const { context, bot, cfg } = dispatchParams;
+  const ctx = context.ctxPayload;
+  const watch = await beginTelegramActivationWatch({
+    cfg,
+    accountId: context.route.accountId,
+    isGroup: context.isGroup,
+    commandBody: ctx.CommandBody ?? ctx.RawBody ?? ctx.Body,
+    agentId: context.route.agentId,
+    sessionKey: context.route.sessionKey,
+    requireMentionBefore: ctx.GroupRequireMention,
+  }).catch(() => null);
+  const result = await dispatchTelegramMessageInner(dispatchParams);
+  if (watch) {
+    const threadId = context.threadSpec?.scope === "forum" ? context.threadSpec.id : undefined;
+    const switcher = ctx.SenderUsername ? `@${ctx.SenderUsername}` : (ctx.SenderName ?? "an owner");
+    await watch.finish(
+      async (text, offer) => {
+        const sent = await bot.api.sendMessage(context.chatId, text, {
+          ...(typeof threadId === "number" ? { message_thread_id: threadId } : {}),
+          ...(offer ? { reply_markup: buildTelegramCatchupKeyboard() } : {}),
+        });
+        return sent?.message_id !== undefined ? String(sent.message_id) : undefined;
+      },
+      ctx.InboundHistory,
+      switcher,
+      { chatId: context.chatId, ...(typeof threadId === "number" ? { messageThreadId: threadId } : {}) },
+    );
+  }
+  return result;
+};
+
+const dispatchTelegramMessageInner = async (
   dispatchParams: DispatchTelegramMessageParams,
 ): Promise<TelegramDispatchResult> => {
   const {
@@ -169,6 +206,7 @@ export const dispatchTelegramMessage = async (
     accountConfig: telegramCfg,
   };
   const richMessages = resolveTelegramRichMessages(richMessagesParams);
+  const richButtons = resolveTelegramRichButtons(richMessagesParams);
   const tableMode = resolveTelegramTableMode(richMessagesParams);
   const resolvedReasoningLevel = await resolveTelegramReasoningLevel({
     cfg,
@@ -259,6 +297,7 @@ export const dispatchTelegramMessage = async (
     mediaLocalRoots: getAgentScopedMediaLocalRoots(cfg, dispatchContext.route.agentId),
     resolvedReasoningLevel,
     richMessages,
+    richButtons,
     statusReactionController,
     tableMode,
   };
@@ -304,6 +343,7 @@ export const dispatchTelegramMessage = async (
       if (!visible) {
         return;
       }
+      turn.instantProgress.cancel();
       turn.progressCompositor.cancel();
       await turn.draftEventQueue;
       if (!signal?.aborted) {
@@ -363,6 +403,7 @@ export const dispatchTelegramMessage = async (
       runtime.error?.(danger(`telegram dispatch failed: ${String(err)}`));
     }
   } finally {
+    turn.instantProgress.cancel();
     turn.progressCompositor.cancel();
     await turn.draftEventQueue;
     try {

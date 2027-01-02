@@ -18,6 +18,8 @@ import { danger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
 import { recordDeliveredCommandExchange } from "openclaw/plugin-sdk/session-transcript-runtime";
 import { prepareSkillCommandsForAgents } from "openclaw/plugin-sdk/skill-commands-runtime";
+import { precheckTelegramAbortContinuePress } from "./abort-continue-press.js";
+import { handleTelegramCatchupPress, isTelegramCatchupData } from "./activation-notice.js";
 import { withTelegramApiErrorLogging } from "./api-logging.js";
 import {
   hasTelegramApprovalCallbackPrefix,
@@ -56,6 +58,7 @@ import {
   withResolvedTelegramForumFlag,
 } from "./bot/helpers.js";
 import type { TelegramGetChat } from "./bot/types.js";
+import { consumeTelegramButtonPress } from "./callback-press.js";
 import {
   getTelegramCallbackQueryAnswerPromise,
   startTelegramCallbackQueryAnswer,
@@ -84,7 +87,9 @@ import {
   hasTelegramQuestionCallbackPrefix,
   parseTelegramQuestionCallbackData,
 } from "./question-callback-data.js";
+import { resolveTelegramPressedCallbackData } from "./rich-button-rows.js";
 import { buildInlineKeyboard } from "./send.js";
+import { isTelegramStopButtonData, precheckTelegramStopPress } from "./stop-button.js";
 import { buildTelegramConversationId } from "./topic-conversation.js";
 
 export function createTelegramCallbackRouter({
@@ -117,7 +122,7 @@ export function createTelegramCallbackRouter({
       }).catch(() => {});
     };
     const skipUpdate = shouldSkipUpdate(ctx);
-    const data = (callback.data ?? "").trim();
+    const data = resolveTelegramPressedCallbackData(callback, (callback.data ?? "").trim());
     const typedQuestionCallback = parseTelegramQuestionCallbackData(data);
     const earlyAnswerPromise = getTelegramCallbackQueryAnswerPromise(ctx);
     if (earlyAnswerPromise) {
@@ -146,7 +151,9 @@ export function createTelegramCallbackRouter({
       const nativeCallbackCommand = parseTelegramNativeCommandCallbackData(data);
       const hasReservedModelPrefix = data.startsWith("mdl1~");
       const hasReservedOpaquePrefix = hasTelegramOpaqueCallbackPrefix(data);
-      const opaqueCallbackData = parseTelegramOpaqueCallbackData(callback.data?.trimStart());
+      const opaqueCallbackData = parseTelegramOpaqueCallbackData(
+        resolveTelegramPressedCallbackData(callback, callback.data?.trimStart() ?? ""),
+      );
       const agentCallbackData = parseTelegramAgentCallbackData(data) ?? data;
       const agentCallbackText = agentControlText(agentCallbackData);
       const hasReservedTypedPrefix = hasReservedOpaquePrefix || agentCallbackText !== undefined;
@@ -632,7 +639,106 @@ export function createTelegramCallbackRouter({
         return;
       }
 
-      if (callbackDataOnMessage) {
+      // Fork: the activation catch-up offer (activation-notice.ts). Owners only; Yes becomes one
+      // turn in the group, as the owner who pressed, over the messages snapshotted with the offer.
+      if (isTelegramCatchupData(data)) {
+        const senderLabel = callback.from?.username
+          ? `@${callback.from.username}`
+          : (callback.from?.first_name ?? "an owner");
+        const outcome = await handleTelegramCatchupPress({
+          api: bot.api,
+          cfg: runtimeCfg,
+          accountId,
+          data,
+          senderId,
+          senderLabel,
+          chatId,
+          messageId: callbackMessage.message_id,
+          messageText: (callbackMessage as { text?: string }).text,
+        });
+        if (typeof outcome === "object") {
+          const catchupStamp = resolveTelegramCallbackMessageStamp({
+            callbackId: callback.id,
+            text: outcome.prompt,
+            update: ctx.update,
+            botUsername: ctx.me?.username,
+          });
+          const catchupMessage = buildSyntheticTextMessage({
+            base: withResolvedTelegramForumFlag(callbackMessage, isForum),
+            from: callback.from,
+            text: outcome.prompt,
+            date: catchupStamp.date,
+          });
+          await processMessageWithReplyChain({
+            ctx: buildSyntheticContext(ctx, catchupMessage),
+            msg: catchupMessage,
+            allMedia: [],
+            storeAllowFrom,
+            options: {
+              threadSpec,
+              forceWasMentioned: true,
+              messageIdOverride: catchupStamp.messageId,
+              channelIngressResolvers: [senderIngress],
+            },
+          });
+        }
+        return;
+      }
+      // Fork: a Continue press on a stopped run is checked for who pressed before it is claimed,
+      // so a refusal is private and the button stays live for the requester or the owner.
+      const continuePrecheck = await precheckTelegramAbortContinuePress({
+        api: bot.api,
+        cfg: runtimeCfg,
+        data,
+        senderId,
+        chatId,
+        isGroup,
+        messageThreadId: isForum
+          ? (callbackMessage as { message_thread_id?: number }).message_thread_id
+          : undefined,
+        callbackQueryId: callback.id,
+      });
+      if (continuePrecheck === "stop") {
+        return;
+      }
+      // richButtons: a press is claimed once (persisted) and greys out its row or keyboard;
+      // a repeat press, however fast or however long after a restart, starts no turn.
+      // Fork: the progress Stop button is never claimed or cleared (stop-button.ts).
+      const stopButton = isTelegramStopButtonData(data);
+      const stopAccess = stopButton
+        ? await precheckTelegramStopPress({
+            api: bot.api,
+            cfg: runtimeCfg,
+            accountId,
+            senderId,
+            chatId,
+            isGroup,
+            threadSpec,
+            isForum,
+            effectiveGroupAllow: eventAuthContext.effectiveGroupAllow,
+            resolveSessionKey: async () => (await resolveSessionState()).sessionKey,
+            callbackQueryId: callback.id,
+          })
+        : undefined;
+      if (stopAccess === "stop") {
+        return;
+      }
+      const press = stopButton
+        ? ("stop-button" as const)
+        : await consumeTelegramButtonPress({
+            api: bot.api,
+            cfg: runtimeCfg,
+            accountId,
+            callbackMessage,
+            callbackData: callback.data ?? "",
+            callbackQueryId: callback.id,
+            senderId,
+            callbackDataOnKeyboard: callbackDataOnMessage,
+          });
+      if (press === "repeat") {
+        return;
+      }
+      if (press === "stock" && callbackDataOnMessage) {
         await clearRoutedCallbackButtons();
       }
       const stamp = resolveTelegramCallbackMessageStamp({
@@ -662,6 +768,7 @@ export function createTelegramCallbackRouter({
         options: {
           threadSpec,
           ...(nativeCallbackCommand ? { commandSource: "native" as const } : {}),
+          ...(stopAccess === "run-only" ? { stopRunOnly: true } : {}),
           forceWasMentioned: true,
           messageIdOverride: stamp.messageId,
           channelIngressResolvers: [senderIngress],

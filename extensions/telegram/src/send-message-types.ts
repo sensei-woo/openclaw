@@ -45,6 +45,8 @@ export type TelegramSendOpts = {
   quotePosition?: number;
   quoteEntities?: unknown[];
   messageEffectId?: string;
+  /** Ephemeral send: only this group member sees the message (groups, bot is admin). */
+  ephemeralReceiverUserId?: number;
   messageThreadId?: number;
   directMessagesTopicId?: number;
   buttons?: TelegramInlineButtons;

@@ -97,6 +97,63 @@ export function readTelegramMessageEffectId(params: Record<string, unknown>, to:
   return effectId;
 }
 
+/**
+ * `ephemeralTo`: a group member's numeric user id. The message is shown to that member
+ * only (Bot API ephemeral_message_parameters.receiver_user_id); groups only, and the
+ * bot must be an administrator there.
+ */
+export function readTelegramEphemeralReceiver(
+  params: Record<string, unknown>,
+  to: string,
+): number | undefined {
+  const raw = params.ephemeralTo;
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  if (typeof raw === "string" && !raw.trim()) {
+    throw new Error(
+      "ephemeralTo is empty: give the group member's numeric Telegram user id, or leave ephemeralTo out to send to the whole group.",
+    );
+  }
+  const text = typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.trim() : "";
+  if (!/^[1-9][0-9]{0,15}$/u.test(text)) {
+    throw new Error("ephemeralTo must be a Telegram user id (digits).");
+  }
+  if (resolveTelegramTargetChatType(to) !== "group") {
+    throw new Error("ephemeralTo works only in groups; a private chat is already private.");
+  }
+  return Number(text);
+}
+
+/**
+ * Ephemeral sends reach one member only through methods that take
+ * ephemeral_message_parameters. Location/venue sends, albums (sendMediaGroup), pins and
+ * reactions have no recipient-only form and would reach the whole group, so they are
+ * refused before anything is sent.
+ */
+export function assertTelegramEphemeralSendSupported(params: {
+  ephemeralReceiverUserId?: number;
+  location?: boolean;
+  mediaCount?: number;
+  pin?: boolean;
+  reaction?: boolean;
+}): void {
+  if (params.ephemeralReceiverUserId === undefined) {
+    return;
+  }
+  const unsupported = [
+    params.location ? "a location or venue" : undefined,
+    (params.mediaCount ?? 0) > 1 ? "more than one attachment (an album)" : undefined,
+    params.pin ? "pinning" : undefined,
+    params.reaction ? "a reaction" : undefined,
+  ].filter(Boolean);
+  if (unsupported.length > 0) {
+    throw new Error(
+      `ephemeralTo cannot be combined with ${unsupported.join(", ")}: Telegram would show it to the whole group. Send one message (text, rich text or a single attachment) instead.`,
+    );
+  }
+}
+
 export function readTelegramSendMediaUrls(params: Record<string, unknown>) {
   const attachments = Array.isArray(params.attachments) ? params.attachments.filter(isRecord) : [];
   return normalizeUniqueTrimmedStringList([

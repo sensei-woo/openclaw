@@ -279,6 +279,14 @@ export async function executeFollowupTurn(params: {
     ),
     onNarrationUpdate: wrap(sourceOpts?.onNarrationUpdate),
     progressCardVisibleInChat: progressAllowed() ? sourceOpts?.progressCardVisibleInChat : false,
+    onRunProgressStart: sourceOpts?.onRunProgressStart
+      ? () =>
+          enqueueProgress(async () => {
+            if (progressAllowed()) {
+              await sourceOpts.onRunProgressStart?.();
+            }
+          })
+      : undefined,
     onPlanUpdate: wrapVisibility(sourceOpts?.onPlanUpdate),
     onApprovalEvent: wrapVisibility(sourceOpts?.onApprovalEvent, shouldEmitStructuredProgress),
     onPatchSummary: wrapVisibility(sourceOpts?.onPatchSummary, shouldEmitStructuredProgress),

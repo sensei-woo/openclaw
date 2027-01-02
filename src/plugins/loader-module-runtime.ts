@@ -8,6 +8,7 @@ import { toSafeImportPath } from "../shared/import-specifier.js";
 import { VERSION } from "../version.js";
 import { runPluginRegistration } from "./api-lifecycle.js";
 import { createDeferredObjectProxy } from "./deferred-object-proxy.js";
+import { isSplitBundledPlugin } from "./bundled-plugin-split.js";
 import { tryNativeRequireModule } from "./native-module-require.js";
 import { getPluginCache, withPluginCache } from "./plugin-cache.js";
 import { PluginInventoryRetiredError } from "./plugin-instance-error.js";
@@ -238,7 +239,8 @@ export function createPluginModuleLoader(options: {
         };
   const reloadsBundledCode = (owner: Owner) =>
     owner.record.origin === "bundled" &&
-    captured.bundledCodeReloadPluginIds?.includes(owner.record.id) === true;
+    (captured.bundledCodeReloadPluginIds?.includes(owner.record.id) === true ||
+      isSplitBundledPlugin(owner.record.id, owner.rootDir));
   const binding = (
     modulePath: string,
     owner: Owner,

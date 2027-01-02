@@ -162,6 +162,7 @@ function createDeliveryBaseOptions(turn: Turn) {
     tableMode: turn.tableMode,
     chunkMode: turn.chunkMode,
     richMessages: turn.richMessages,
+    richButtons: turn.richButtons,
     linkPreview: turn.telegramCfg.linkPreview,
     replyQuoteMessageId: turn.replyQuoteMessageId,
     replyQuoteText: turn.replyQuoteText,
@@ -681,6 +682,7 @@ export function createDeliveryState(
         payload,
         text,
         richMessages: getTurn().richMessages,
+        richButtons: getTurn().richButtons,
         allowWebAppButtons:
           resolveTelegramTargetChatType(String(getTurn().context.chatId)) === "direct",
       }),

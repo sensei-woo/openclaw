@@ -20,6 +20,11 @@ import { splitTelegramReasoningText } from "./reasoning-lane-coordinator.js";
 import { buildTelegramRichMarkdownPlan, TELEGRAM_RICH_TEXT_LIMIT } from "./rich-message.js";
 import { reportTelegramProviderDelivery } from "./send-outbound.js";
 import { recordSentMessage } from "./sent-message-cache.js";
+import {
+  buildTelegramStopButtonMarkup,
+  buildTelegramStopButtonRow,
+  withoutTelegramStopButtonRow,
+} from "./stop-button.js";
 import { TELEGRAM_TEXT_CHUNK_LIMIT } from "./text-chunk-limit.js";
 
 const draftLogger = createSubsystemLogger("telegram/draft-stream");
@@ -90,6 +95,16 @@ export function createDraftState(params: TurnConfig): TelegramDraftStateSlice {
       linkPreview: params.telegramCfg.linkPreview,
       minInitialChars: DRAFT_MIN_INITIAL_CHARS,
       renderText: renderDraftText,
+      // Fork: a Stop button on the live progress message (owner 2026-12-22, "the same type of
+      // stuff on Telegram" as the Discord fork's Stop button). It runs the native /stop, so who
+      // may use it and what it stops are /stop's. Progress mode only: there the draft is never
+      // the answer (it is deleted when the reply arrives), in other modes it becomes the answer.
+      ...(params.streamMode === "progress" && laneName === "answer"
+        ? {
+            replyMarkup: buildTelegramStopButtonMarkup(),
+            ...(params.richButtons ? { richButtonRow: buildTelegramStopButtonRow() } : {}),
+          }
+        : {}),
       onRetainedPage: (page) => {
         lanes[laneName].retainedPromptContextPages.push({
           messageId: page.messageId,
@@ -121,7 +136,7 @@ export function createDraftState(params: TurnConfig): TelegramDraftStateSlice {
             ...(params.telegramCfg.name !== undefined ? { name: params.telegramCfg.name } : {}),
           },
           chatId: params.context.chatId,
-          message,
+          message: withoutTelegramStopButtonRow(message),
           messageId: message.message_id,
           ...(params.context.threadSpec.id !== undefined
             ? { messageThreadId: params.context.threadSpec.id }
@@ -536,7 +551,10 @@ export function beginDraftQueuedFollowup(turn: Turn): void {
 }
 
 export async function cleanupDrafts(turn: Turn, superseded: boolean): Promise<void> {
+  // Fork: a failed turn keeps its progress as a record, but "Thinking…" alone records nothing and
+  // would leave a Stop button on a run that is over.
+  const startOnly = turn.instantProgress.startOnly && turn.activeAnswerDraftIsToolProgressOnly;
   await turn.previewLifecycle.cleanup({
-    failed: superseded || turn.dispatchError != null || turn.agentRunFailed,
+    failed: !startOnly && (superseded || turn.dispatchError != null || turn.agentRunFailed),
   });
 }

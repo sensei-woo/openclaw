@@ -419,7 +419,8 @@ export function createTelegramMessageContextRuntime({
     ) {
       return [];
     }
-    const messageId = typeof msg.message_id === "number" ? String(msg.message_id) : undefined;
+    const messageId =
+      typeof msg.message_id === "number" && msg.message_id > 0 ? String(msg.message_id) : undefined;
     const currentNode = await messageCache.get({ accountId, chatId: msg.chat.id, messageId });
     const threadId =
       options?.threadSpec?.id ?? (currentNode?.threadId ? Number(currentNode.threadId) : undefined);

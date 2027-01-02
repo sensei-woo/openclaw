@@ -1,5 +1,6 @@
 import {
   CLAUDE_FABLE_5_THINKING_PROFILE,
+  CLAUDE_HAIKU_55_THINKING_PROFILE,
   CLAUDE_OPUS_5_THINKING_PROFILE,
   CLAUDE_SONNET_5_THINKING_PROFILE,
   resolveClaudeMessagesThinkingProfile,
@@ -33,6 +34,32 @@ export function resolveClaudeThinkingProfile(
   options?: { includeNativeMax?: boolean },
 ): ProviderThinkingProfile {
   const ref = { id: modelId, params };
+  // Fork: every Claude 5 model reasons, so its levels survive a catalog row without a reasoning
+  // flag. Upstream sets this for Opus, Fable and the 5.6 models only.
+  const profile = resolveClaudeThinkingProfileBase(ref, options);
+  return isClaude5Family(modelId) ? { ...profile, preserveWhenCatalogReasoningFalse: true } : profile;
+}
+
+// Fork: an Opus or Sonnet 5 minor newer than upstream's table (5.6) takes 5.6's contract, not the
+// original 5.0 one: a new minor keeps its predecessor's thinking rules far more often than it
+// reverts to the first release's. Haiku stops at 5.5 there.
+const LATER_CLAUDE_5_MINOR =
+  /(?:^|[^a-z0-9])claude-(?:(opus|sonnet)-5-(?:[7-9]|[1-9]\d)|haiku-5-(?:[6-9]|[1-9]\d))(?=$|[^0-9])/;
+
+function isClaude5Family(modelId: string): boolean {
+  return /(?:^|[^a-z0-9])claude-(?:opus|sonnet|haiku|fable|mythos)-5(?=$|[^0-9])/.test(
+    modelId.toLowerCase(),
+  );
+}
+
+function resolveClaudeThinkingProfileBase(
+  ref: { id: string; params?: Record<string, unknown> },
+  options?: { includeNativeMax?: boolean },
+): ProviderThinkingProfile {
+  const later = LATER_CLAUDE_5_MINOR.exec(ref.id.toLowerCase());
+  if (later) {
+    return later[1] ? CLAUDE_FABLE_5_THINKING_PROFILE : CLAUDE_HAIKU_55_THINKING_PROFILE;
+  }
   const messages = resolveClaudeMessagesThinkingProfile(ref);
   if (messages) {
     return messages;

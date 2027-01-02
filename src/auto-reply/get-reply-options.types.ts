@@ -268,6 +268,12 @@ export type GetReplyOptions = {
   suppressToolErrorWarnings?: boolean;
   suppressDefaultToolProgressMessages?: boolean;
   progressRequiresReply?: boolean;
+  /**
+   * Fork: called once when the run really starts (the model or its process is working), before any
+   * progress exists, under the same visibility rules as progress. Channels show their progress
+   * message, and its Stop button, from here instead of waiting for the first tool.
+   */
+  onRunProgressStart?: () => Promise<void> | void;
   suppressToolProgressMessages?: boolean;
   allowToolLifecycleWhenProgressHidden?: boolean;
   /**
