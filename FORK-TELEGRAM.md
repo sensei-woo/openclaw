@@ -1,20 +1,48 @@
 # OpenClaw with Telegram buttons inside messages (private fork branch)
 
-Branch `sensei/telegram-rich-buttons` of [sensei-woo/openclaw](https://github.com/sensei-woo/openclaw):
-the upstream release tag the gateway runs (now `v2026.12.12`) plus our Telegram commits. It runs on
-the Oracle gateway in place of the stock npm `openclaw` package. Asked for by the owner on
-2026-12-19 (voice note to CISCO, about 11:04 pm ET).
+Branch `sensei/update-2026.12.27` of [sensei-woo/openclaw](https://github.com/sensei-woo/openclaw):
+upstream release tag `v2026.12.27` plus our commits. It runs on the Oracle gateway in place of the
+stock npm `openclaw` package. Asked for by the owner on 2026-12-19 (voice note to CISCO, about
+11:04 pm ET).
 
-## Why a whole-core fork, not a plugin fork
+One branch per release since 2027-01-02. Start new work from the newest `sensei/update-<version>`;
+the branches named below are where each feature began, on `v2026.12.12`. Two branches built side by
+side cost a fix once: see "Moving to a new release", step 1.
 
-Telegram is bundled in core (`extensions/telegram`, shipped inside `dist/`), unlike Discord, which
-is the separate npm package `@openclaw/discord` and is forked as `sensei-woo/openclaw-discord`.
-Its code is split across core's content-hashed chunks, and a source build does not reproduce the
-published `dist/` byte for byte (2,407 changed and 4,271 renamed files for a one-feature change),
-so there is no small set of files to overlay. A `plugins.load.paths` copy with id `telegram` would
-load as an external plugin, which is fenced and cannot carry owner authority. So the fork is the
-full `openclaw` package of the same version, built and packed from this branch and installed the
-way a release is.
+## Two parts: Telegram alone, and core
+
+Since 2026-12-24 a Telegram change no longer needs a core build or a Gateway restart.
+
+| You changed | Build | Put live | Restart |
+|---|---|---|---|
+| only `extensions/telegram/` | `scripts/fork/build-telegram-plugin.mts`, about 20 s | `openclaw-telegram-fork reload` | no |
+| `src/`, `packages/`, or a Telegram **config key** | `pnpm build:package`, about 8 min, plus pack | `openclaw-telegram-fork go-live <tgz>` | yes |
+
+Partly in core, so in the second row: stop-own-run, abort-continue, `onRunProgressStart`, the Claude
+thinking levels and the config schema.
+
+Another OpenClaw version is neither row: `go-live` refuses a tarball whose version differs from the
+installed one. See "Moving to a new release".
+
+**How it works.** Core's build splits Telegram over its shared, hashed chunks. The plugin build
+instead makes a complete `dist/extensions/telegram` that reaches core only through
+`openclaw/plugin-sdk/*`, like an external plugin, and marks it with `fork-build.json`. Core
+(`src/plugins/bundled-plugin-split.ts`) sees the marker and always loads that folder as a private
+copy read from disk, so `openclaw plugins reload telegram` picks up new files.
+
+**Why it stays in core's folder.** Owner authority is given only to plugins with
+`origin: "bundled"` or `trustedOfficialInstall` (`src/plugins/registry-runtime.ts`, "cannot admit
+authenticated owner authority", and the channel admission check in `registry-runtime-channel.ts`).
+A copy loaded from `plugins.load.paths` or installed from a path gets neither
+(`installed-plugin-record-match.ts`: `origin-path`), and Telegram has no official package to install.
+Discord has one, which is why its fork overlays that install. Keeping Telegram's folder where it is
+keeps `origin: "bundled"`, so **no trust check was changed**. The marker works for the id `telegram`
+only and is read only after core has already called the plugin bundled.
+
+**Why not only `OPENCLAW_DEV_RELOAD_BUNDLED_PLUGINS=1`.** Upstream's development switch reloads
+bundled code too, but a later config reload of the plugin goes back to the code the Gateway started
+with (its docs, `docs/cli/plugins/uninstall-and-update.md`), whose files the swap has replaced. It
+also turns this on for every bundled plugin. The switch is not needed here and is not set.
 
 ## What the branch adds
 
@@ -92,10 +120,11 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
   cleared, so a refused tap leaves it for someone allowed. The progress message is deleted with its
   button when the reply arrives; one that stays after a failed turn keeps a harmless button
   ("Nothing was running"). No config key. When it appears and who may use it: next section.
-  A press carries `MessageSidIsEvent`: its id is not in message order, so the Stop's place in the
-  chat is kept by time only (as an id it made CISCO skip every later message, 2026-12-23).
-  A message whose time is later than the Stop is never skipped, whatever the two ids
-  (`abort-cutoff.ts`): Discord and Telegram DMs share a session, and their ids do not compare.
+  The Stop's place in the chat is upstream's since 2026.12.22 (#232836): a pressed Stop is stamped
+  `callback:<id>` one second before it arrived, and ids are compared with their times, so neither a
+  press nor a `/stop` typed in Discord makes CISCO skip later messages. Our own version of this
+  (`MessageSidIsEvent`, 2026-12-23) is gone. It also skipped a button pressed just before a typed
+  `/stop` and not yet dispatched; upstream answers that one.
 - **Activation notice and catch-up** (`extensions/telegram/src/activation-notice.ts`,
   `channels.telegram.activationNotice {enabled, maxMessages, maxAgeHours}`, same shape as
   Discord's). Stock Telegram already obeys `/activation`; it only never told the group. A change
@@ -105,10 +134,11 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
   before a restart answers "expired". **Unset the key before any rollback** (stock rejects it).
 - **Continue button on Telegram** is a native keyboard button (`channelData.telegram.buttons`):
   a portable presentation on the command-reply path echoed "[▶️ Continue]" into the text.
-- **Claude 5 thinking levels** (`src/plugins/provider-claude-thinking.ts`): a 5.x minor newer than
-  5.5 (Opus/Sonnet 5.6, …) takes the 5.5 profile instead of the 5.0 one, and every Claude 5
-  profile keeps its levels when the catalog row has no reasoning flag (the `reasoning: true`
-  config entries only covered models listed in the config).
+- **Claude 5 thinking levels** (`src/plugins/provider-claude-thinking.ts`): every Claude 5 profile
+  keeps its levels when the catalog row has no reasoning flag (the `reasoning: true` config entries
+  only covered models listed in the config), and a minor newer than upstream's table takes the
+  newest known one's levels instead of the 5.0 ones. Upstream lists 5.6 itself since 2026.12.18:
+  Sonnet 5.6 then has `low` to `max`, default `medium`, and no `off`.
 - **No Telegram equivalent, not built:** voice archive, record/meeting/per-channel voice modes,
   follow backoff and the live call view (bots cannot join Telegram voice chats); component
   `ttlMs` and plugin component specs (Discord's component registry; Telegram callback data does
@@ -160,35 +190,113 @@ answer typing itself out. Back to live typing: set it to `"partial"`. Both value
 ## Build
 
 In a worktree of this branch with the monorepo's dependencies installed (`pnpm install
---frozen-lockfile --ignore-scripts`, then `node scripts/prepare-protocol-validators.mjs`):
+--frozen-lockfile --ignore-scripts`, then `node scripts/prepare-protocol-validators.mjs`).
+
+Telegram alone:
 
 ```bash
-pnpm build:package                                     # ~10 min on Oracle
+B=/mnt/openclaw/apps/openclaw-telegram-fork/plugin-builds/<version>-$(git rev-parse --short=12 HEAD)
+node --import ./scripts/tsx.mjs scripts/fork/build-telegram-plugin.mts --out "$B"
+openclaw-telegram-fork reload        # takes the newest build
+```
+
+The bundling takes about a second; the rest is the type check and the schema check, which run beside
+it. It refuses uncommitted changes (`--dirty` allows them and marks the build). It waits while a core
+build runs in the same worktree. A changed `config-schema.ts` stops it: core validates
+`channels.telegram` against the schema compiled into core.
+
+Core:
+
+```bash
+pnpm build:package                                     # ~8 min on Oracle
 OPENCLAW_PREPACK_PREPARED=1 pnpm pack --pack-destination <dir>
 ```
 
-The tarball has the same file count as the official package (22,068 for 2026.12.12) and its
-`dist/build-info.json` carries this branch's commit, which `openclaw --version` prints in
-parentheses. `@openclaw/ai` stays the published release (the branch does not change it).
+The tarball's `dist/build-info.json` carries this branch's commit, which `openclaw --version` prints
+in parentheses. `@openclaw/ai` stays the published release (the branch does not change it).
 
-Tests: `pnpm test:extension telegram` (182 files, 2,395 tests on 2026.12.12), and the new files
-`extensions/telegram/src/rich-buttons.test.ts` and `callback-press.test.ts`.
+Tests: `pnpm test:extension telegram` (190 files, 2,866 tests on 2026.12.27, about 20 min), which
+includes ours. Unset `https_proxy` and `ALL_PROXY` first: an agent session that has one set fails
+`bot.forum-ingress.response-body-timeout`, on stock too.
 
 ## Install and roll back (Oracle)
 
 `openclaw-telegram-fork` (chezmoi `_repo/scripts/`, copied to `~/.local/bin`): `status`, `check`,
 `go-live <tgz>` (LiveCall and idle checks, a #devops notice, stop, `npm install -g` the tarball,
-start, channel check) and `rollback`. Tarballs live in
-`/mnt/openclaw/apps/openclaw-telegram-fork/builds/<version>-<sha>/`.
+start, channel check), `reload` and `rollback`. Tarballs live in
+`/mnt/openclaw/apps/openclaw-telegram-fork/builds/<version>-<sha>/`, Telegram builds in
+`plugin-builds/` beside it.
 
-**Rollback order: unset `channels.telegram.richButtons` first, while the fork still runs, then
-reinstall stock.** Stock at any version rejects the key, so a stock gateway with it set fails
-config validation and crash-loops, and a stock CLI refuses the config. `openclaw-telegram-fork
-rollback` does both in that order.
+**`reload [BUILD]`** (about 40 s, most of it OpenClaw's own replacement):
+
+1. Loads and registers the build in a separate process against the installed core. A build that fails
+   here never reaches the Gateway.
+2. Copies it over `dist/extensions/telegram`: new chunks first, old chunks left for code still running.
+3. Runs `openclaw plugins reload telegram`. Running turns finish on the old code, for up to 60 s or 10
+   min with `--wait`; if they have not ended, OpenClaw refuses and keeps the old code. New turns queue.
+4. Accepts it only if the receipt shows code read from disk and the channel is running. Otherwise the
+   files before it go back.
+
+`reload --previous` returns to the build before, `reload --core` to the Telegram that came with the
+core package.
+
+**Never copy a build in by hand and reload it.** When new code throws while registering, OpenClaw
+2026.12.12 cannot put the old instance back either ("Bundled companion is outside the plugin's
+captured module graph") and restarts the whole Gateway to recover. Discord behaves the same. Step 1 is
+there for that; if it happens anyway, the command waits for the Gateway to return.
+
+A core package brings its own Telegram, so `go-live <tgz>` replaces what `reload` put in. Pass the
+Telegram build as a second argument to keep it: `go-live <tgz> <BUILD>`. The installed core must have
+`src/plugins/bundled-plugin-split.ts` before the first `reload`; the command checks.
+
+**Rollback order: unset `channels.telegram.richButtons` and `activationNotice` first, while the fork
+still runs, then reinstall stock.** Stock at any version rejects the keys, so a stock gateway with one
+set fails config validation and crash-loops, and a stock CLI refuses the config.
+`openclaw-telegram-fork rollback` unsets `richButtons` itself; unset `activationNotice` by hand.
 
 `openclaw-smart-update` holds every update while the fork is enabled
-(`~/.local/state/openclaw-telegram-fork/enabled`): roll back first, or rebuild this branch on the
-new release (merge the release tag into the branch, rebuild, `go-live`), then update.
+(`~/.local/state/openclaw-telegram-fork/enabled`), because it would install the stock package.
+
+## Moving to a new release
+
+Done this way for 2026.12.27 (2027-01-02).
+
+1. **List what is live, then look past it.** `openclaw-telegram-fork status` names the core and the
+   Telegram build; they can come from different branches. Also run `git log <other branch> --not
+   <live branches>` for every `sensei/*` branch: the fix "show Stop on the run after a Stop" ran on
+   2026-12-24 and was gone the next day, because the next build came from a branch without it.
+2. **Merge.** New worktree and branch on the release tag. Release tags fetched with `--depth 1` share
+   no history, so a plain merge says "unrelated histories"; give the old tag as the base:
+   `git merge-tree --merge-base=v<old> v<new> <our branch>`. Commit with two parents (the tag and our
+   branch) so our history stays.
+3. **Upstream removed most source comments between 2026.12.12 and 2026.12.27**, and that is what most
+   conflicts are. Take the comments upstream deleted out of the old tag and out of our side, then run
+   `git merge-file` on the three: 21 conflicting files became 12. Syntax-check every touched file
+   afterwards (esbuild, a second); a text merge can leave half a comment.
+4. **Drop what upstream now does**, and read its release notes for the files we touch.
+5. **Regenerate** `src/config/bundled-channel-config-metadata.generated.ts` with its script.
+6. **Build** core and Telegram from the same commit, and the Discord fork for the same version
+   (`FORK.md` there).
+7. **Rehearse on copies, then put it live** with the `go-live.sh` beside the core tarball: `stage`
+   while CISCO runs, then `switch`; `rollback` undoes it. It stages the new npm plugins too, Matrix
+   included, whose record is pinned to a version. The first start of any new core build is slow:
+   OpenClaw plans its config upgrade once per build, 45 s in the rehearsal and over 3 minutes on
+   2026-12-31, when the box was at load 110. Pick a quiet moment. A release can add one-time work of
+   its own, so rehearse with full-size databases **and** the agents' `memory/` folders; without those
+   folders the slowest step of 2026.12.27 did not show.
+8. **The Macs last:** `openclaw-clients-update <version>` once the gateway has been checked. They only
+   move up, so a gateway rolled back afterwards has newer Macs.
+
+**First start of 2026.12.27.** It moves the agent databases from schema 47 to 48 in place (new empty
+tables). 2026.12.12 opens them again, tried on copies of ours, so a rollback needs no restore, only
+the old `openclaw.json`. It also retires Dreaming, which is off here: about 18,000 rows go, and the
+files in each `memory/.dreams` with no copy kept. While such files exist it first copies and checks
+every agent database, so `go-live.sh` moves those folders aside. Rehearsed on copies: ready 6 min
+after the stop, 15 min with the folders left in place, and 4 min for the rollback.
+
+What 2026.12.27 changed for our features: progress messages arrive silently, and a reply that is only
+buttons goes under the answer before it instead of a new "Choose an option." message. The
+#231569 backport (a second message during a history repair) is upstream's since 2026.12.21.
 
 ## Upstream
 
