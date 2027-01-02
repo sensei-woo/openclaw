@@ -97,8 +97,8 @@ export function runReplaceableTelegramRequest<T>(
 /**
  * Fork: runs the emoji a message wears while its turn works. One turn sets four or five of them,
  * each spending the group's shared budget, so two quick turns left none for the next run's
- * progress message and its Stop button. They get a small share and wait in their own message's
- * lane. Delete when upstream stops counting them with messages.
+ * progress message and its Stop button. They get a small share and wait in a lane of their own.
+ * Delete when upstream stops counting them with messages.
  */
 export function runStatusReactionTelegramRequest<T>(run: () => Promise<T>): Promise<T> {
   return requestScopes.run({ ...requestScopes.getStore(), statusReaction: true }, run);
@@ -765,7 +765,11 @@ function createTelegramAccountThrottler(
         );
       }
 
-      const laneKey = resolveForumLaneKey(apiPayload);
+      // Fork: never the message's own lane. Pressing Stop puts an emoji on the progress message
+      // that is then deleted; the delete waited behind the emoji, and as every preview yields to a
+      // waiting delete, the next run showed no progress message and no Stop.
+      const messageLaneKey = resolveForumLaneKey(apiPayload);
+      const laneKey = statusReaction ? `status-emoji:${messageLaneKey}` : messageLaneKey;
       return scheduler.enqueue(
         laneKey,
         () => baseThrottler(prev, method, payload, signal),

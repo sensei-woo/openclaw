@@ -540,6 +540,7 @@ export const databaseWorkerExtensionTestFiles = [
   "extensions/telegram/src/bot.create-telegram-bot.disabled-bindings.test.ts",
   "extensions/telegram/src/bot.create-telegram-bot.history.test.ts",
   "extensions/telegram/src/bot.agent-callbacks.test.ts",
+  "extensions/telegram/src/button-run-progress.telegram-http.test.ts",
   "extensions/telegram/src/bot.create-telegram-bot.test.ts",
   "extensions/telegram/src/bot.media.stickers-and-fragments.test.ts",
   "extensions/telegram/src/bot.test.ts",

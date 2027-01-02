@@ -145,6 +145,9 @@ after the fast abort. Channel pre-checks: `extensions/telegram/src/abort-continu
   emojis get 6 of the 20 and the rest wait; the message with the button may use 18; reading the chat
   (`getChat`) no longer counts. The last two stay with the answer and the total is still 20, so a
   group that is busier than that can still get the button late. Private chats have no such limit.
+  A waiting emoji holds back nothing else (`sensei/continue-shows-stop`): it used to block the
+  delete of the message it sat on, which a Stop press always causes, and that hid the button on the
+  next run, resumed or new, until the emoji went out.
 - **After Continue** the resumed run shows the button like any other, and the person who started the
   stopped run may stop it, also when an owner pressed Continue.
 - No config key: nothing to unset before a rollback.
