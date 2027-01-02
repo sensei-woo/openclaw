@@ -289,7 +289,7 @@ Done this way for 2026.12.27 (2027-01-02).
 
 **First start of 2026.12.27.** It moves the agent databases from schema 47 to 48 in place (new empty
 tables). 2026.12.12 opens them again, tried on copies of ours, so a rollback needs no restore, only
-the old `openclaw.json`. It also retires Dreaming, which is off here: about 18,000 rows go, and the
+the old `openclaw.json`. It also retires Dreaming, which is off here: about 10,800 rows go, and the
 files in each `memory/.dreams` with no copy kept. While such files exist it first copies and checks
 every agent database, so `go-live.sh` moves those folders aside. Rehearsed on copies: ready 6 min
 after the stop, 15 min with the folders left in place, and 4 min for the rollback.
